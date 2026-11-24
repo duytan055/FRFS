@@ -241,39 +241,39 @@ Khuyến nghị bật Branch Protection Rules trên GitHub:
 
 Cấu trúc Monorepo dự kiến:
 
-```text
-FRFS/
+RFS/
+├── .github/                  # GitHub workflows và templates
 │
-├── apps/
-│   └── mobile/
-│       ├── app/
-│       ├── assets/
-│       ├── components/
-│       ├── constants/
-│       ├── hooks/
-│       ├── services/
-│       ├── types/
-│       ├── package.json
-│       └── tsconfig.json
+├── apps/                     # Các ứng dụng và microservices
+│   ├── api-gateway/          # API Gateway
+│   ├── auth-service/         # Xác thực và phân quyền
+│   ├── favorite-service/     # Quản lý danh sách yêu thích
+│   ├── food-service/         # Quản lý món ăn
+│   ├── media-service/        # Quản lý hình ảnh và media
+│   ├── mobile/               # Ứng dụng di động
+│   ├── restaurant-service/   # Quản lý nhà hàng
+│   ├── review-service/       # Quản lý đánh giá
+│   ├── search-service/       # Tìm kiếm
+│   └── user-service/         # Quản lý thông tin người dùng
 │
-├── services/
-│   ├── api-gateway/
-│   ├── auth-service/
-│   └── restaurant-service/
+├── packages/                 # Các package dùng chung
+│   ├── eslint-config/
+│   ├── shared-config/
+│   ├── shared-dto/
+│   ├── shared-types/
+│   └── tsconfig/
 │
-├── packages/
-│   └── shared/
+├── infrastructure/           # Cấu hình hạ tầng
+├── docs/                     # Tài liệu dự án
+├── scripts/                  # Các script hỗ trợ
 │
-├── infrastructure/
-│   ├── docker/
-│   └── configs/
-│
-├── docs/
-│
+├── package.json              # Cấu hình Monorepo
+├── pnpm-lock.yaml            # Khóa phiên bản dependencies
+├── pnpm-workspace.yaml       # Khai báo workspace
+├── turbo.json                # Cấu hình Turborepo
+├── tsconfig.base.json        # TypeScript config dùng chung
 ├── .gitignore
-├── README.md
-└── docker-compose.yml
-```
+└── README.md
 
 Lưu ý: Đây là cấu trúc định hướng. Không tự ý tạo hoặc di chuyển các thư mục nếu chưa thống nhất với cấu trúc thực tế của repository.
 
