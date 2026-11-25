@@ -33,6 +33,12 @@
           "resizeMode": "contain",
           "backgroundColor": "#ffffff"
         }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "FRFS cần vị trí để gợi ý các quán ăn ngon gần bạn."
+        }
       ]
     ],
     "experiments": {
