@@ -27,7 +27,7 @@ Tài liệu này hướng dẫn chi tiết cách cài đặt công cụ, cấu h
 
 ## 2. Cấu hình biến môi trường (`.env`)
 
-Sau khi clone repository về máy, bạn cần tạo các file `.env` từ file mẫu `.env.example` _(tuyệt đối không đẩy file `.env` lên Git)_:
+Sau khi clone repository về máy, bạn cần tạo các file `.env` từ file mẫu `.env.example` _:
 
 ### Bước 2.1: Cấu hình cho Mobile App (`mobile/.env`)
 
