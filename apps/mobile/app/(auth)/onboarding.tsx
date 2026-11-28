@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -9,13 +9,33 @@ import {
   ScrollView,
   Pressable,
   ActivityIndicator,
+  Alert,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Location from "expo-location";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { authApi } from "../../src/services/auth.service";
 
-// Component nhân vật trợ lý ảo Mầm (có thể thay bằng <Image source={require('../../../assets/images/mam.png')} ... /> nếu muốn)
+const CATEGORY_OPTIONS = [
+  { id: "mon-nuoc", label: "Món nước" },
+  { id: "hai-san", label: "Hải sản" },
+  { id: "an-vat", label: "Ăn vặt" },
+  { id: "ca-phe-tra", label: "Cà phê & Trà" },
+  { id: "com-do-man", label: "Cơm & Đồ mặn" },
+  { id: "do-nuong", label: "Đồ nướng" },
+];
+
+const TASTE_OPTIONS = [
+  { id: "dam-da", label: "Đậm đà" },
+  { id: "cay", label: "Cay" },
+  { id: "thanh-dam", label: "Thanh đạm" },
+  { id: "chua-ngot", label: "Chua ngọt" },
+  { id: "beo-ngay", label: "Béo ngậy" },
+  { id: "it-cay", label: "Ít cay" },
+];
+
 function MamMascot({ size = 104 }: { size?: number }) {
   const scale = size / 104;
   return (
@@ -26,9 +46,7 @@ function MamMascot({ size = 104 }: { size?: number }) {
       ]}
     >
       <View style={[styles.mamBody, { transform: [{ scale }] }]}>
-        {/* Mầm lá trên đỉnh đầu */}
         <View style={styles.mamSprout} />
-        {/* Hai tay nhỏ vẫy chào */}
         <View
           style={[
             styles.mamArm,
@@ -41,7 +59,6 @@ function MamMascot({ size = 104 }: { size?: number }) {
             { right: -12, transform: [{ rotate: "25deg" }] },
           ]}
         />
-        {/* Mắt, má hồng và miệng cười */}
         <View style={styles.mamFace}>
           <View style={styles.mamEye} />
           <View style={styles.mamMouth} />
@@ -54,22 +71,69 @@ function MamMascot({ size = 104 }: { size?: number }) {
   );
 }
 
+const parseDobToIso = (dobText: string): string | undefined => {
+  const parts = dobText.trim().split("/");
+  if (parts.length !== 3) return undefined;
+  const [dd, mm, yy] = parts;
+  if (
+    dd.length !== 2 ||
+    mm.length !== 2 ||
+    (yy.length !== 2 && yy.length !== 4)
+  ) {
+    return undefined;
+  }
+  const day = Number(dd);
+  const month = Number(mm);
+  if (day < 1 || day > 31 || month < 1 || month > 12) {
+    return undefined;
+  }
+  const fullYear =
+    yy.length === 4 ? yy : Number(yy) > 30 ? `19${yy}` : `20${yy}`;
+  return `${fullYear}-${mm}-${dd}`;
+};
+
+const mapGenderToDb = (g: "Nam" | "Nữ" | null): string | undefined => {
+  if (g === "Nam") return "male";
+  if (g === "Nữ") return "female";
+  return undefined;
+};
+
 export default function OnboardingScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
 
-  // Trạng thái bước: 'intro' (Màn 1) -> 'form' (Màn 2)
   const [step, setStep] = useState<"intro" | "form">("intro");
-  const animProgress = useRef(new Animated.Value(0)).current; // 0 = Intro, 1 = Form
+  const animProgress = useRef(new Animated.Value(0)).current;
 
-  // Dữ liệu form nhập liệu
   const [fullName, setFullName] = useState("");
   const [dob, setDob] = useState("");
   const [gender, setGender] = useState<"Nam" | "Nữ" | null>(null);
   const [address, setAddress] = useState("");
+  const [selectedCategories, setSelectedCategories] = useState<string[]>([
+    "mon-nuoc",
+  ]);
+  const [selectedTastes, setSelectedTastes] = useState<string[]>(["dam-da"]);
   const [locating, setLocating] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
-  // Chuyển mượt từ màn Intro sang Form nhập liệu
+  useEffect(() => {
+    AsyncStorage.getItem("user").then((raw) => {
+      if (raw) {
+        const savedUser = JSON.parse(raw);
+        if (savedUser?.fullName) setFullName(savedUser.fullName);
+      }
+    });
+  }, []);
+
+  const toggleChip = (
+    id: string,
+    setter: React.Dispatch<React.SetStateAction<string[]>>,
+  ) => {
+    setter((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
+
   const handleStartForm = () => {
     if (step === "form") return;
     setStep("form");
@@ -81,7 +145,6 @@ export default function OnboardingScreen() {
     }).start();
   };
 
-  // Tự động định dạng ngày sinh DD/MM/YY khi gõ số
   const handleDobChange = (text: string) => {
     const digits = text.replace(/\D/g, "").slice(0, 6);
     if (digits.length <= 2) setDob(digits);
@@ -91,7 +154,6 @@ export default function OnboardingScreen() {
       setDob(`${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`);
   };
 
-  // Lấy địa chỉ nhanh bằng GPS khi bấm biểu tượng định vị bên cạnh ô Địa chỉ
   const handleGetCurrentAddress = async () => {
     try {
       setLocating(true);
@@ -127,18 +189,51 @@ export default function OnboardingScreen() {
     }
   };
 
-  // Hoàn tất và chuyển sang trang Hồ sơ cá nhân kèm tên người dùng vừa nhập
-  const handleContinue = () => {
-    router.replace({
-      pathname: "/(tabs)/profile",
-      params: {
-        loggedIn: "true",
-        userName: fullName.trim() || "Nguyễn Văn A",
-      },
-    });
+  const handleContinue = async () => {
+    if (!fullName.trim()) {
+      Alert.alert("Thông báo", "Vui lòng nhập họ và tên của bạn.");
+      return;
+    }
+
+    const isoDob = dob ? parseDobToIso(dob) : undefined;
+    if (dob && !isoDob) {
+      Alert.alert("Thông báo", "Ngày sinh chưa đúng định dạng DD/MM/YY.");
+      return;
+    }
+
+    const resolvedAddress = address.trim() || "Quy Nhơn";
+    const dbGender = mapGenderToDb(gender);
+
+    try {
+      setSubmitting(true);
+
+      await authApi.updateProfile({
+        fullName: fullName.trim(),
+        ...(dbGender ? { gender: dbGender } : {}),
+        ...(isoDob ? { dob: isoDob } : {}),
+        address: resolvedAddress,
+      });
+
+      await authApi.completeOnboarding({
+        favoriteCategories:
+          selectedCategories.length > 0 ? selectedCategories : ["mon-nuoc"],
+        tastePreferences:
+          selectedTastes.length > 0 ? selectedTastes : ["dam-da"],
+        preferredDistrict: resolvedAddress,
+      });
+
+      await authApi.getProfile();
+      router.replace("/(tabs)");
+    } catch (error: any) {
+      const message =
+        error.response?.data?.message ||
+        "Không thể lưu thông tin, vui lòng thử lại.";
+      Alert.alert("Lỗi", message);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  // Hiệu ứng trượt + thu nhỏ nhân vật Mầm từ giữa màn hình lên góc trên bên trái
   const mascotTranslateY = animProgress.interpolate({
     inputRange: [0, 1],
     outputRange: [230, 0],
@@ -165,7 +260,6 @@ export default function OnboardingScreen() {
       style={[styles.container, { paddingTop: insets.top + 12 }]}
       onPress={step === "intro" ? handleStartForm : undefined}
     >
-      {/* Màn 1: Khung thoại giới thiệu của Mầm (ẩn dần khi chuyển sang form) */}
       {step === "intro" && (
         <Animated.View style={[styles.speechBubble, { opacity: introOpacity }]}>
           <Text style={styles.speechText}>
@@ -176,7 +270,6 @@ export default function OnboardingScreen() {
         </Animated.View>
       )}
 
-      {/* Nhân vật Mầm: Tự động thu nhỏ & đẩy lên góc trên bên trái */}
       <Animated.View
         style={[
           styles.mascotWrapper,
@@ -191,7 +284,6 @@ export default function OnboardingScreen() {
         <MamMascot size={104} />
       </Animated.View>
 
-      {/* Màn 2: Các ô nhập liệu trượt lên */}
       {step === "form" && (
         <Animated.View
           style={[
@@ -206,7 +298,6 @@ export default function OnboardingScreen() {
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.formScroll}
           >
-            {/* Họ và Tên */}
             <Text style={styles.label}>Họ và Tên</Text>
             <TextInput
               style={styles.pillInput}
@@ -216,7 +307,6 @@ export default function OnboardingScreen() {
               onChangeText={setFullName}
             />
 
-            {/* Hàng 2 cột: Ngày sinh + Giới tính */}
             <View style={styles.twoColRow}>
               <View style={{ flex: 1.15 }}>
                 <Text style={styles.label}>Ngày sinh</Text>
@@ -267,7 +357,6 @@ export default function OnboardingScreen() {
               </View>
             </View>
 
-            {/* Địa chỉ + Nút GPS */}
             <Text style={styles.label}>Địa chỉ</Text>
             <View style={styles.addressRow}>
               <TextInput
@@ -291,13 +380,57 @@ export default function OnboardingScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* Nút Tiếp tục */}
+            <Text style={styles.label}>Sở thích ăn uống</Text>
+            <View style={styles.chipWrap}>
+              {CATEGORY_OPTIONS.map((item) => {
+                const active = selectedCategories.includes(item.id);
+                return (
+                  <TouchableOpacity
+                    key={item.id}
+                    style={[styles.chip, active && styles.chipActive]}
+                    onPress={() => toggleChip(item.id, setSelectedCategories)}
+                  >
+                    <Text
+                      style={[styles.chipText, active && styles.chipTextActive]}
+                    >
+                      {item.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <Text style={styles.label}>Khẩu vị đồ ăn</Text>
+            <View style={styles.chipWrap}>
+              {TASTE_OPTIONS.map((item) => {
+                const active = selectedTastes.includes(item.id);
+                return (
+                  <TouchableOpacity
+                    key={item.id}
+                    style={[styles.chip, active && styles.chipActive]}
+                    onPress={() => toggleChip(item.id, setSelectedTastes)}
+                  >
+                    <Text
+                      style={[styles.chipText, active && styles.chipTextActive]}
+                    >
+                      {item.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
             <TouchableOpacity
-              style={styles.submitBtn}
+              style={[styles.submitBtn, submitting && { opacity: 0.7 }]}
               onPress={handleContinue}
+              disabled={submitting}
               activeOpacity={0.85}
             >
-              <Text style={styles.submitBtnText}>Tiếp tục</Text>
+              {submitting ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text style={styles.submitBtnText}>Tiếp tục</Text>
+              )}
             </TouchableOpacity>
           </ScrollView>
         </Animated.View>
@@ -407,7 +540,7 @@ const styles = StyleSheet.create({
     marginTop: 12,
   },
   formScroll: {
-    paddingBottom: 40,
+    paddingBottom: 44,
   },
   label: {
     fontSize: 15,
@@ -425,12 +558,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     fontSize: 14,
     color: "#1A1A1A",
-    marginBottom: 20,
+    marginBottom: 18,
   },
   twoColRow: {
     flexDirection: "row",
     gap: 14,
-    marginBottom: 20,
+    marginBottom: 18,
   },
   dateBox: {
     flexDirection: "row",
@@ -476,7 +609,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    marginBottom: 42,
+    marginBottom: 18,
   },
   orText: {
     fontSize: 14,
@@ -489,6 +622,32 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
   },
+  chipWrap: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    marginBottom: 18,
+  },
+  chip: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 18,
+    backgroundColor: "#E6E4DC",
+    borderWidth: 1,
+    borderColor: "#D6D3C9",
+  },
+  chipActive: {
+    backgroundColor: "#198762",
+    borderColor: "#198762",
+  },
+  chipText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#333",
+  },
+  chipTextActive: {
+    color: "#FFFFFF",
+  },
   submitBtn: {
     backgroundColor: "#111111",
     height: 44,
@@ -497,6 +656,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
     alignSelf: "center",
+    marginTop: 8,
   },
   submitBtnText: {
     color: "#FFFFFF",

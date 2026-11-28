@@ -6,10 +6,13 @@ import {
   TouchableOpacity,
   ScrollView,
   StyleSheet,
+  Alert,
+  ActivityIndicator,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons, FontAwesome } from "@expo/vector-icons";
 import AuthHeader from "../../src/components/auth/AuthHeader";
+import { authApi } from "../../src/services/auth.service";
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -17,13 +20,40 @@ export default function LoginScreen() {
   const [password, setPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
   const [remember, setRemember] = useState(false);
+  const [loading, setLoading] = useState(false);
 
-  const handleLogin = () => {
-    // Chuyển về tab Cá nhân với trạng thái đã đăng nhập
-    router.replace({
-      pathname: "/(tabs)/profile",
-      params: { loggedIn: "true" },
-    });
+  const handleLogin = async () => {
+    if (!account.trim() || !password) {
+      Alert.alert("Thông báo", "Vui lòng nhập đầy đủ email và mật khẩu.");
+      return;
+    }
+
+    try {
+      setLoading(true);
+      await authApi.login(account.trim(), password);
+
+      // Có tài khoản hợp lệ -> chuyển thẳng vào trang chủ Home (app/(tabs)/index.tsx)
+      router.replace("/(tabs)");
+    } catch (error: any) {
+      const serverMsg =
+        error.response?.data?.message || error.response?.data?.error;
+
+      if (error.response) {
+        // Server đã kiểm tra CSDL và từ chối (401/404)
+        Alert.alert(
+          "Đăng nhập thất bại",
+          serverMsg || "Tài khoản không tồn tại hoặc mật khẩu không chính xác.",
+        );
+      } else {
+        // Không chạm được tới server (sai IP/port hoặc chưa bật auth-service)
+        Alert.alert(
+          "Lỗi kết nối",
+          "Không thể kết nối tới máy chủ (port 3001). Kiểm tra lại backend đang chạy chưa.",
+        );
+      }
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -41,6 +71,8 @@ export default function LoginScreen() {
             style={styles.input}
             placeholder="Email/Số điện thoại"
             placeholderTextColor="#999"
+            keyboardType="email-address"
+            autoCapitalize="none"
             value={account}
             onChangeText={setAccount}
           />
@@ -82,32 +114,44 @@ export default function LoginScreen() {
           </View>
 
           <TouchableOpacity
-            style={styles.blackBtn}
+            style={[styles.blackBtn, loading && { opacity: 0.7 }]}
             onPress={handleLogin}
+            disabled={loading}
             activeOpacity={0.85}
           >
-            <Text style={styles.blackBtnText}>Đăng nhập</Text>
+            {loading ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Text style={styles.blackBtnText}>Đăng nhập</Text>
+            )}
           </TouchableOpacity>
         </View>
 
-        {/* Đường kẻ ngăn cách HOẶC */}
         <View style={styles.dividerWrap}>
           <View style={styles.line} />
           <Text style={styles.orLabel}>HOẶC</Text>
           <View style={styles.line} />
         </View>
 
-        {/* Đăng nhập mạng xã hội */}
         <View style={styles.socialRow}>
-          <TouchableOpacity style={styles.fbCircle} onPress={handleLogin}>
+          <TouchableOpacity
+            style={styles.fbCircle}
+            onPress={() =>
+              Alert.alert("Thông báo", "Đăng nhập Facebook đang phát triển")
+            }
+          >
             <FontAwesome name="facebook" size={26} color="#FFFFFF" />
           </TouchableOpacity>
-          <TouchableOpacity style={styles.ggCircle} onPress={handleLogin}>
+          <TouchableOpacity
+            style={styles.ggCircle}
+            onPress={() =>
+              Alert.alert("Thông báo", "Đăng nhập Google đang phát triển")
+            }
+          >
             <FontAwesome name="google" size={24} color="#DB4437" />
           </TouchableOpacity>
         </View>
 
-        {/* Link chuyển sang Đăng ký */}
         <View style={styles.footerRow}>
           <Text style={styles.footerText}>Bạn chưa có tài khoản ? </Text>
           <TouchableOpacity onPress={() => router.push("/(auth)/register")}>

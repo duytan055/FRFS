@@ -7,22 +7,40 @@ import {
   ScrollView,
   StyleSheet,
   Alert,
+  ActivityIndicator,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import AuthHeader from "../../src/components/auth/AuthHeader";
+import { authApi } from "../../src/services/auth.service";
 
 export default function RegisterScreen() {
   const router = useRouter();
+  const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPass, setConfirmPass] = useState("");
   const [showPass, setShowPass] = useState(false);
   const [agreeTerms, setAgreeTerms] = useState(true);
   const [agreePrivacy, setAgreePrivacy] = useState(true);
+  const [loading, setLoading] = useState(false);
 
-  const handleRegister = () => {
+  const handleRegister = async () => {
+    if (!fullName.trim() || !email.trim() || !password) {
+      Alert.alert(
+        "Thông báo",
+        "Vui lòng nhập đầy đủ họ tên, email và mật khẩu.",
+      );
+      return;
+    }
+    if (password.length < 6) {
+      Alert.alert("Thông báo", "Mật khẩu phải có ít nhất 6 ký tự.");
+      return;
+    }
+    if (password !== confirmPass) {
+      Alert.alert("Thông báo", "Mật khẩu xác nhận không khớp.");
+      return;
+    }
     if (!agreeTerms || !agreePrivacy) {
       Alert.alert(
         "Thông báo",
@@ -30,11 +48,22 @@ export default function RegisterScreen() {
       );
       return;
     }
-    // Chuyển sang màn hình xác thực OTP kèm số điện thoại đã nhập
-    router.push({
-      pathname: "/(auth)/otp",
-      params: { phone: phone || "0987654321" },
-    });
+
+    try {
+      setLoading(true);
+      await authApi.register(fullName.trim(), email.trim(), password);
+      Alert.alert("Thành công", "Mã OTP đã được gửi đến email của bạn.");
+      router.push({
+        pathname: "/(auth)/otp",
+        params: { email: email.trim(), purpose: "REGISTER" },
+      });
+    } catch (error: any) {
+      const message =
+        error.response?.data?.message || "Đăng ký thất bại, vui lòng thử lại.";
+      Alert.alert("Lỗi đăng ký", message);
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -50,20 +79,20 @@ export default function RegisterScreen() {
         <View style={styles.form}>
           <TextInput
             style={styles.input}
-            placeholder="Email (*)"
+            placeholder="Họ và Tên (*)"
             placeholderTextColor="#999"
-            keyboardType="email-address"
-            value={email}
-            onChangeText={setEmail}
+            value={fullName}
+            onChangeText={setFullName}
           />
 
           <TextInput
             style={styles.input}
-            placeholder="Số Điện Thoại (*)"
+            placeholder="Email (*)"
             placeholderTextColor="#999"
-            keyboardType="phone-pad"
-            value={phone}
-            onChangeText={setPhone}
+            keyboardType="email-address"
+            autoCapitalize="none"
+            value={email}
+            onChangeText={setEmail}
           />
 
           <TextInput
@@ -124,11 +153,16 @@ export default function RegisterScreen() {
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={styles.blackBtn}
+            style={[styles.blackBtn, loading && { opacity: 0.7 }]}
             onPress={handleRegister}
+            disabled={loading}
             activeOpacity={0.85}
           >
-            <Text style={styles.blackBtnText}>Đăng ký</Text>
+            {loading ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Text style={styles.blackBtnText}>Đăng ký</Text>
+            )}
           </TouchableOpacity>
         </View>
 

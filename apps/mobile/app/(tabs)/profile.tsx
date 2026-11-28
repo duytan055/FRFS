@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useCallback } from "react";
 import {
   View,
   Text,
@@ -6,40 +6,70 @@ import {
   ScrollView,
   Image,
   StyleSheet,
+  Alert,
+  ActivityIndicator,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter, useLocalSearchParams } from "expo-router";
+import { useRouter, useLocalSearchParams, useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { authApi, UserProfile } from "../../src/services/auth.service";
 
-const MY_POSTS = [
-  {
-    id: "1",
-    name: "Bánh xèo tôm nhảy",
-    category: "Món khô",
-    likes: "100 Likes",
-    comments: "50 Comments",
-    date: "17/11/2025",
-    image: "https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?w=300",
-  },
-  {
-    id: "2",
-    name: "Bún chả cá",
-    category: "Món nước",
-    likes: "20 Likes",
-    comments: "",
-    date: "12/8/2025",
-    image: "https://images.unsplash.com/photo-1582878826629-29b7ad1cdc43?w=300",
-  },
-  {
-    id: "3",
-    name: "Bánh tráng trộn",
-    category: "Ăn vặt",
-    likes: "10 Likes",
-    comments: "2 Comments",
-    date: "20/10/2025",
-    image: "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=300",
-  },
-];
+export interface UserPost {
+  id: string;
+  name: string;
+  category?: string;
+  likes?: string | number;
+  comments?: string | number;
+  date?: string;
+  image?: string;
+}
+
+const POSTS_BASE_URL =
+  process.env.EXPO_PUBLIC_POSTS_API_URL || "http://10.0.2.2:3002/api/v1/posts";
+
+async function fetchUserPosts(
+  userId?: string,
+  token?: string | null,
+): Promise<UserPost[]> {
+  if (!userId) return [];
+  try {
+    const res = await fetch(
+      `${POSTS_BASE_URL}?userId=${encodeURIComponent(userId)}`,
+      {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      },
+    );
+    if (!res.ok) return [];
+    const json = await res.json();
+    return Array.isArray(json)
+      ? json
+      : Array.isArray(json?.data)
+        ? json.data
+        : [];
+  } catch {
+    return [];
+  }
+}
+
+const formatDisplayDob = (rawDob?: string) => {
+  if (!rawDob) return "";
+  if (rawDob.includes("/")) return rawDob;
+
+  const datePart = rawDob.split("T")[0];
+  const parts = datePart.split("-");
+  if (parts.length === 3 && parts[0].length === 4) {
+    const [yyyy, mm, dd] = parts;
+    return `${dd}/${mm}/${yyyy}`;
+  }
+
+  const d = new Date(rawDob);
+  if (Number.isNaN(d.getTime())) return rawDob;
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const yyyy = d.getFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+};
 
 export default function ProfileScreen() {
   const router = useRouter();
@@ -47,32 +77,120 @@ export default function ProfileScreen() {
     loggedIn?: string;
     userName?: string;
   }>();
+
   const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const [displayName, setDisplayName] = useState("Nguyễn Văn A");
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [posts, setPosts] = useState<UserPost[]>([]);
+  const [loadingPosts, setLoadingPosts] = useState(false);
 
-  useEffect(() => {
-    if (loggedIn === "true") {
-      setIsLoggedIn(true);
-    } else if (loggedIn === "false") {
-      setIsLoggedIn(false);
-    }
-    if (userName) {
-      setDisplayName(userName);
-    }
-  }, [loggedIn, userName]);
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
 
-  // Tự động tạo @username không dấu từ tên người dùng nhập
-  const userHandle =
-    "@" +
-    displayName
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/đ/g, "d")
-      .replace(/Đ/g, "D")
-      .toLowerCase()
-      .replace(/\s+/g, "");
+      const loadProfile = async () => {
+        const token = await AsyncStorage.getItem("accessToken");
+        let storedUser = await authApi.getStoredUser();
+
+        if (!active) return;
+
+        if (token) {
+          setIsLoggedIn(true);
+
+          try {
+            const freshProfile = await authApi.getProfile();
+            if (active && freshProfile) {
+              storedUser = freshProfile;
+            }
+          } catch {}
+
+          if (!active) return;
+
+          setProfile(
+            storedUser || {
+              fullName: userName || "",
+              email: "",
+            },
+          );
+
+          setLoadingPosts(true);
+          const userPosts = await fetchUserPosts(storedUser?.id, token);
+          if (active) {
+            setPosts(userPosts);
+            setLoadingPosts(false);
+          }
+        } else if (loggedIn === "true") {
+          setIsLoggedIn(true);
+          setProfile({
+            fullName: userName || "",
+            email: "",
+          });
+          setPosts([]);
+        } else {
+          setIsLoggedIn(false);
+          setProfile(null);
+          setPosts([]);
+        }
+      };
+
+      loadProfile();
+      return () => {
+        active = false;
+      };
+    }, [loggedIn, userName]),
+  );
+
+  const handleLogout = () => {
+    Alert.alert("Đăng xuất", "Bạn có chắc muốn đăng xuất khỏi tài khoản?", [
+      { text: "Hủy", style: "cancel" },
+      {
+        text: "Đăng xuất",
+        style: "destructive",
+        onPress: async () => {
+          await authApi.logout();
+          setIsLoggedIn(false);
+          setProfile(null);
+          setPosts([]);
+        },
+      },
+    ]);
+  };
+
+  const formatDisplayGender = (rawGender?: string) => {
+    if (!rawGender) return "";
+    const lower = rawGender.toLowerCase();
+    if (lower === "male" || lower === "nam") return "Nam";
+    if (lower === "female" || lower === "nữ" || lower === "nu") return "Nữ";
+    return rawGender;
+  };
+
+  const displayName = profile?.fullName || "";
+  const userHandle = displayName
+    ? "@" +
+      displayName
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/đ/g, "d")
+        .replace(/Đ/g, "D")
+        .toLowerCase()
+        .replace(/\s+/g, "")
+    : "";
 
   if (isLoggedIn) {
+    const infoItems = [
+      { icon: "mail-outline", label: "Email", value: profile?.email },
+      {
+        icon: "calendar-outline",
+        label: "Ngày sinh",
+        value: formatDisplayDob(profile?.dob),
+      },
+      {
+        icon: "person-outline",
+        label: "Giới tính",
+        value: formatDisplayGender(profile?.gender),
+      },
+      { icon: "location-outline", label: "Địa chỉ", value: profile?.address },
+    ].filter((item) => Boolean(item.value));
+
     return (
       <SafeAreaView style={styles.loggedContainer}>
         <ScrollView
@@ -85,7 +203,7 @@ export default function ProfileScreen() {
             <View style={{ flexDirection: "row", gap: 10 }}>
               <TouchableOpacity
                 style={styles.iconCircle}
-                onPress={() => setIsLoggedIn(false)}
+                onPress={handleLogout}
               >
                 <Ionicons name="log-out-outline" size={22} color="#D9534F" />
               </TouchableOpacity>
@@ -98,49 +216,107 @@ export default function ProfileScreen() {
             </View>
           </View>
 
-          {/* Thông tin người dùng */}
+          {/* Tên & Avatar */}
           <View style={styles.userRow}>
-            <View style={styles.userAvatar}>
-              <Ionicons name="person" size={44} color="#FFFFFF" />
-            </View>
-            <View>
+            {profile?.avatarUrl ? (
+              <Image
+                source={{ uri: profile.avatarUrl }}
+                style={styles.userAvatarImg}
+              />
+            ) : (
+              <View style={styles.userAvatar}>
+                <Ionicons name="person" size={44} color="#FFFFFF" />
+              </View>
+            )}
+            <View style={{ flex: 1 }}>
               <Text style={styles.userName}>{displayName}</Text>
-              <Text style={styles.userHandle}>{userHandle}</Text>
+              {userHandle ? (
+                <Text style={styles.userHandle}>{userHandle}</Text>
+              ) : null}
             </View>
           </View>
+
+          {/* Thông tin đã nhập từ Đăng ký & Onboarding */}
+          {infoItems.length > 0 ? (
+            <View style={styles.infoCard}>
+              {infoItems.map((item, idx) => (
+                <View
+                  key={item.label}
+                  style={[
+                    styles.infoRow,
+                    idx < infoItems.length - 1 && styles.infoDivider,
+                  ]}
+                >
+                  <View style={styles.infoLeft}>
+                    <Ionicons
+                      name={item.icon as any}
+                      size={16}
+                      color="#198762"
+                    />
+                    <Text style={styles.infoLabel}>{item.label}</Text>
+                  </View>
+                  <Text style={styles.infoValue}>{item.value}</Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
 
           <View style={styles.divider} />
 
-          {/* Danh sách bài đăng của tôi */}
+          {/* Danh sách bài đăng: có thì hiển thị, chưa có thì để trống */}
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Bài đăng của tôi</Text>
-            <TouchableOpacity>
-              <Text style={styles.seeAll}>Xem tất cả</Text>
-            </TouchableOpacity>
+            {posts.length > 0 ? (
+              <TouchableOpacity>
+                <Text style={styles.seeAll}>Xem tất cả</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
 
-          {MY_POSTS.map((post, index) => (
-            <View
-              key={post.id}
-              style={[
-                styles.postRow,
-                index < MY_POSTS.length - 1 && styles.postDivider,
-              ]}
-            >
-              <Image source={{ uri: post.image }} style={styles.postImg} />
-              <View style={styles.postInfo}>
-                <View style={styles.postTitleRow}>
-                  <Text style={styles.postName}>{post.name}</Text>
-                  <Text style={styles.postDate}>{post.date}</Text>
+          {loadingPosts ? (
+            <ActivityIndicator color="#198762" style={{ marginVertical: 20 }} />
+          ) : posts.length > 0 ? (
+            posts.map((post, index) => (
+              <View
+                key={post.id}
+                style={[
+                  styles.postRow,
+                  index < posts.length - 1 && styles.postDivider,
+                ]}
+              >
+                {post.image ? (
+                  <Image source={{ uri: post.image }} style={styles.postImg} />
+                ) : (
+                  <View style={styles.postImg} />
+                )}
+                <View style={styles.postInfo}>
+                  <View style={styles.postTitleRow}>
+                    <Text style={styles.postName}>{post.name}</Text>
+                    {post.date ? (
+                      <Text style={styles.postDate}>{post.date}</Text>
+                    ) : null}
+                  </View>
+                  {post.category ? (
+                    <Text style={styles.postCategory}>{post.category}</Text>
+                  ) : null}
+                  {post.likes !== undefined && post.likes !== "" ? (
+                    <Text style={styles.postStat}>
+                      {typeof post.likes === "number"
+                        ? `${post.likes} Likes`
+                        : post.likes}
+                    </Text>
+                  ) : null}
+                  {post.comments !== undefined && post.comments !== "" ? (
+                    <Text style={styles.postStat}>
+                      {typeof post.comments === "number"
+                        ? `${post.comments} Comments`
+                        : post.comments}
+                    </Text>
+                  ) : null}
                 </View>
-                <Text style={styles.postCategory}>{post.category}</Text>
-                <Text style={styles.postStat}>{post.likes}</Text>
-                {post.comments ? (
-                  <Text style={styles.postStat}>{post.comments}</Text>
-                ) : null}
               </View>
-            </View>
-          ))}
+            ))
+          ) : null}
         </ScrollView>
       </SafeAreaView>
     );
@@ -260,7 +436,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 18,
-    marginBottom: 8,
+    marginBottom: 14,
   },
   userAvatar: {
     width: 84,
@@ -270,8 +446,46 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
   },
+  userAvatarImg: {
+    width: 84,
+    height: 84,
+    borderRadius: 42,
+    backgroundColor: "#EEE",
+  },
   userName: { fontSize: 20, fontWeight: "800", color: "#1A1A1A" },
   userHandle: { fontSize: 14, color: "#666", marginTop: 4 },
+  infoCard: {
+    backgroundColor: "#F9FAF9",
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: "#E8EFEA",
+  },
+  infoRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingVertical: 10,
+    gap: 12,
+  },
+  infoDivider: {
+    borderBottomWidth: 1,
+    borderBottomColor: "#EFEFEF",
+  },
+  infoLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  infoLabel: { fontSize: 13, color: "#666", fontWeight: "600" },
+  infoValue: {
+    fontSize: 13,
+    color: "#1A1A1A",
+    fontWeight: "600",
+    flexShrink: 1,
+    textAlign: "right",
+  },
   divider: { height: 1, backgroundColor: "#EEEEEE", marginVertical: 18 },
   sectionHeader: {
     flexDirection: "row",

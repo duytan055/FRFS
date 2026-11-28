@@ -1,0 +1,60 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["multiSchema"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  schemas  = ["auth_schema"]
+}
+
+model User {
+  id                     String       @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  email                  String       @unique @db.VarChar(255)
+  phone                  String?      @unique @db.VarChar(20)
+  passwordHash           String       @map("password_hash")
+  isVerified             Boolean      @default(false) @map("is_verified")
+  twoFactorEnabled       Boolean      @default(false) @map("two_factor_enabled")
+  hasCompletedOnboarding Boolean      @default(false) @map("has_completed_onboarding")
+  status                 String       @default("ACTIVE") @db.VarChar(20)
+  createdAt              DateTime     @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt              DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  profile                UserProfile?
+
+  @@map("users")
+  @@schema("auth_schema")
+}
+
+model UserProfile {
+  userId             String    @id @map("user_id") @db.Uuid
+  fullName           String    @map("full_name") @db.VarChar(100)
+  nickname           String?   @db.VarChar(50)
+  avatarUrl          String?   @map("avatar_url")
+  gender             String?   @db.VarChar(20)
+  dob                DateTime? @db.Date
+  address            String?
+  favoriteCategories Json      @default("[]") @map("favorite_categories")
+  tastePreferences   Json      @default("[]") @map("taste_preferences")
+  preferredDistrict  String?   @map("preferred_district") @db.VarChar(100)
+  updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  user               User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_profiles")
+  @@schema("auth_schema")
+}
+
+model OtpCode {
+  id        String   @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  email     String   @db.VarChar(255)
+  code      String   @db.VarChar(6)
+  purpose   String   @db.VarChar(30)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz()
+  isUsed    Boolean  @default(false) @map("is_used")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  @@map("otp_codes")
+  @@schema("auth_schema")
+}

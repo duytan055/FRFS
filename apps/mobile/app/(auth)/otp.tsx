@@ -6,83 +6,181 @@ import {
   TouchableOpacity,
   ScrollView,
   StyleSheet,
+  Alert,
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
 } from "react-native";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import AuthHeader from "../../src/components/auth/AuthHeader";
+import { authApi } from "../../src/services/auth.service";
+import { api } from "../../src/services/api";
+
+const RESEND_COOLDOWN_SECONDS = 60;
 
 export default function OtpScreen() {
   const router = useRouter();
-  const { phone } = useLocalSearchParams<{ phone?: string }>();
+  const { email, purpose } = useLocalSearchParams<{
+    email?: string;
+    purpose?: "REGISTER" | "2FA";
+  }>();
+
   const [otp, setOtp] = useState("");
-  const [secondsLeft, setSecondsLeft] = useState(60);
+  const [secondsLeft, setSecondsLeft] = useState(RESEND_COOLDOWN_SECONDS);
+  const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
+
+  const normalizedEmail = String(email || "")
+    .trim()
+    .toLowerCase();
+  const resolvedPurpose: "REGISTER" | "2FA" =
+    purpose === "2FA" ? "2FA" : "REGISTER";
 
   useEffect(() => {
     if (secondsLeft <= 0) return;
     const timer = setInterval(() => {
-      setSecondsLeft((prev) => prev - 1);
+      setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
     return () => clearInterval(timer);
   }, [secondsLeft]);
 
-  const handleConfirm = () => {
-    router.replace("/(auth)/onboarding");
+  const handleOtpChange = (text: string) => {
+    const digitsOnly = text.replace(/\D/g, "").slice(0, 6);
+    setOtp(digitsOnly);
   };
 
-  const maskedPhone = phone ? `*******${phone.slice(-3)}` : "********** ***";
+  const handleConfirm = async () => {
+    if (!normalizedEmail) {
+      Alert.alert("Lỗi", "Không tìm thấy email cần xác thực.");
+      return;
+    }
+    if (otp.length !== 6) {
+      Alert.alert("Thông báo", "Vui lòng nhập đủ 6 chữ số OTP.");
+      return;
+    }
+
+    try {
+      setLoading(true);
+      await authApi.verifyOtp(normalizedEmail, otp, resolvedPurpose);
+
+      if (resolvedPurpose === "REGISTER") {
+        router.replace("/(auth)/onboarding");
+      } else {
+        router.replace("/(tabs)");
+      }
+    } catch (error: any) {
+      const message =
+        error.response?.data?.message ||
+        "Mã OTP không chính xác hoặc đã hết hạn.";
+      Alert.alert("Xác thực thất bại", message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResend = async () => {
+    if (!normalizedEmail || secondsLeft > 0 || resending) return;
+
+    try {
+      setResending(true);
+      await api.post("/auth/resend-otp", {
+        email: normalizedEmail,
+        purpose: resolvedPurpose,
+      });
+      setOtp("");
+      setSecondsLeft(RESEND_COOLDOWN_SECONDS);
+      Alert.alert(
+        "Đã gửi lại OTP",
+        "Mã xác thực mới (hiệu lực 5 phút) đã được gửi tới email của bạn.",
+      );
+    } catch (error: any) {
+      const message =
+        error.response?.data?.message || "Không thể gửi lại mã OTP lúc này.";
+      Alert.alert("Lỗi", message);
+    } finally {
+      setResending(false);
+    }
+  };
+
+  const maskedEmail = normalizedEmail
+    ? normalizedEmail.replace(
+        /(.{2})(.*)(?=@)/,
+        (_, a, b) => a + "*".repeat(Math.min(b.length, 5)),
+      )
+    : "email của bạn";
+
+  const canResend = secondsLeft <= 0 && !resending && !loading;
 
   return (
-    <View style={styles.container}>
+    <KeyboardAvoidingView
+      style={styles.container}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+    >
       <ScrollView
         contentContainerStyle={styles.scroll}
+        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
         <AuthHeader />
 
         <Text style={styles.title}>Xác thực OTP</Text>
-        <Text style={styles.subtitle}>Đã gửi mã OTP về {maskedPhone}</Text>
+        <Text style={styles.subtitle}>
+          Đã gửi mã OTP (hiệu lực 5 phút) về {maskedEmail}
+        </Text>
 
         <View style={styles.form}>
           <TextInput
             style={styles.otpInput}
-            placeholder="Mã OTP"
+            placeholder="Nhập 6 số OTP"
             placeholderTextColor="#999"
             keyboardType="number-pad"
+            textContentType="oneTimeCode"
+            autoComplete="one-time-code"
             maxLength={6}
             value={otp}
-            onChangeText={setOtp}
+            onChangeText={handleOtpChange}
+            editable={!loading}
           />
 
           <View style={styles.actionRow}>
             <View>
               <Text style={styles.timerText}>
-                Gửi lại sau {secondsLeft} giây
+                {secondsLeft > 0
+                  ? `Gửi lại sau ${secondsLeft} giây`
+                  : "Bạn có thể gửi lại mã OTP"}
               </Text>
               <TouchableOpacity
-                disabled={secondsLeft > 0}
-                onPress={() => setSecondsLeft(60)}
+                disabled={!canResend}
+                onPress={handleResend}
+                activeOpacity={0.75}
               >
                 <Text
                   style={[
                     styles.resendText,
-                    secondsLeft > 0 && { opacity: 0.45 },
+                    !canResend && styles.resendDisabled,
                   ]}
                 >
-                  Gửi Lại
+                  {resending ? "Đang gửi..." : "Gửi Lại"}
                 </Text>
               </TouchableOpacity>
             </View>
 
             <TouchableOpacity
-              style={styles.confirmBtn}
+              style={[styles.confirmBtn, loading && styles.btnDisabled]}
               onPress={handleConfirm}
+              disabled={loading || resending}
               activeOpacity={0.85}
             >
-              <Text style={styles.confirmText}>Xác Nhận</Text>
+              {loading ? (
+                <ActivityIndicator color="#FFFFFF" size="small" />
+              ) : (
+                <Text style={styles.confirmText}>Xác Nhận</Text>
+              )}
             </TouchableOpacity>
           </View>
         </View>
       </ScrollView>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -98,10 +196,12 @@ const styles = StyleSheet.create({
   },
   subtitle: {
     fontSize: 13,
+    lineHeight: 19,
     color: "#333",
     textAlign: "center",
     marginTop: 8,
     marginBottom: 20,
+    paddingHorizontal: 24,
   },
   form: { paddingHorizontal: 32 },
   otpInput: {
@@ -111,9 +211,9 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     height: 48,
     textAlign: "center",
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: "700",
-    letterSpacing: 4,
+    letterSpacing: 6,
     color: "#1A1A1A",
     marginBottom: 18,
   },
@@ -127,7 +227,10 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "700",
     color: "#2E7D67",
-    marginTop: 2,
+    marginTop: 3,
+  },
+  resendDisabled: {
+    opacity: 0.45,
   },
   confirmBtn: {
     backgroundColor: "#111111",
@@ -136,6 +239,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 28,
     justifyContent: "center",
     alignItems: "center",
+    minWidth: 112,
+  },
+  btnDisabled: {
+    opacity: 0.7,
   },
   confirmText: { color: "#FFFFFF", fontWeight: "700", fontSize: 14 },
 });
