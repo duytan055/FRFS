@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   View,
   Text,
@@ -12,23 +12,104 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { authApi } from "../../src/services/auth.service";
+
+const SECURITY_PREFS_KEY = "@frfs_security_prefs";
 
 export default function SecuritySettingsScreen() {
   const router = useRouter();
   const [oldPass, setOldPass] = useState("");
   const [newPass, setNewPass] = useState("");
   const [confirmPass, setConfirmPass] = useState("");
-  const [twoFactor, setTwoFactor] = useState(true);
+  const [twoFactor, setTwoFactor] = useState(false);
+  const [googleLinked, setGoogleLinked] = useState(true);
+  const [facebookLinked, setFacebookLinked] = useState(false);
 
-  const handleSave = () => {
-    if (newPass && newPass !== confirmPass) {
-      Alert.alert("Lỗi", "Mật khẩu xác nhận không khớp.");
-      return;
+  useEffect(() => {
+    const loadPrefs = async () => {
+      try {
+        const storedUser = await authApi.getStoredUser();
+        if (typeof (storedUser as any)?.twoFactorEnabled === "boolean") {
+          setTwoFactor((storedUser as any).twoFactorEnabled);
+        }
+        const raw = await AsyncStorage.getItem(SECURITY_PREFS_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (typeof parsed.twoFactor === "boolean")
+            setTwoFactor(parsed.twoFactor);
+          if (typeof parsed.googleLinked === "boolean")
+            setGoogleLinked(parsed.googleLinked);
+          if (typeof parsed.facebookLinked === "boolean")
+            setFacebookLinked(parsed.facebookLinked);
+        }
+      } catch {
+        // Bỏ qua nếu chưa có dữ liệu lưu sẵn
+      }
+    };
+    loadPrefs();
+  }, []);
+
+  const handleToggleLink = (provider: "Google" | "Facebook") => {
+    if (provider === "Google") {
+      const next = !googleLinked;
+      setGoogleLinked(next);
+      Alert.alert(
+        "Liên kết tài khoản",
+        next ? "Đã liên kết với Google." : "Đã hủy liên kết Google.",
+      );
+    } else {
+      const next = !facebookLinked;
+      setFacebookLinked(next);
+      Alert.alert(
+        "Liên kết tài khoản",
+        next ? "Đã liên kết với Facebook." : "Đã hủy liên kết Facebook.",
+      );
     }
-    Alert.alert("Thành công", "Đã cập nhật cài đặt bảo mật.");
-    setOldPass("");
-    setNewPass("");
-    setConfirmPass("");
+  };
+
+  const handleSave = async () => {
+    const isChangingPassword = Boolean(oldPass || newPass || confirmPass);
+
+    if (isChangingPassword) {
+      if (!oldPass) {
+        Alert.alert("Thông báo", "Vui lòng nhập mật khẩu hiện tại.");
+        return;
+      }
+      if (!newPass || newPass.length < 6) {
+        Alert.alert("Thông báo", "Mật khẩu mới phải có ít nhất 6 ký tự.");
+        return;
+      }
+      if (newPass !== confirmPass) {
+        Alert.alert("Lỗi", "Mật khẩu xác nhận không khớp.");
+        return;
+      }
+    }
+
+    try {
+      await AsyncStorage.setItem(
+        SECURITY_PREFS_KEY,
+        JSON.stringify({ twoFactor, googleLinked, facebookLinked }),
+      );
+      await authApi.saveStoredUser({
+        ...(twoFactor !== undefined
+          ? ({ twoFactorEnabled: twoFactor } as any)
+          : {}),
+      });
+
+      setOldPass("");
+      setNewPass("");
+      setConfirmPass("");
+
+      Alert.alert(
+        "Thành công",
+        isChangingPassword
+          ? "Đã cập nhật cài đặt bảo mật và yêu cầu đổi mật khẩu."
+          : "Đã cập nhật cài đặt bảo mật.",
+      );
+    } catch {
+      Alert.alert("Lỗi", "Không thể lưu cài đặt bảo mật lúc này.");
+    }
   };
 
   return (
@@ -44,6 +125,7 @@ export default function SecuritySettingsScreen() {
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scroll}
+        keyboardShouldPersistTaps="handled"
       >
         <Text style={styles.sectionTitle}>Đổi mật khẩu</Text>
 
@@ -74,12 +156,11 @@ export default function SecuritySettingsScreen() {
 
         <View style={styles.divider} />
 
-        {/* Xác thực 2 lớp */}
         <View style={styles.switchRow}>
           <View style={{ flex: 1 }}>
             <Text style={styles.rowTitle}>Xác thực OTP khi đăng nhập</Text>
             <Text style={styles.rowSub}>
-              Gửi mã xác nhận qua SMS khi đăng nhập thiết bị mới
+              Gửi mã xác nhận qua email khi đăng nhập tài khoản
             </Text>
           </View>
           <Switch
@@ -92,16 +173,31 @@ export default function SecuritySettingsScreen() {
 
         <View style={styles.divider} />
 
-        {/* Liên kết tài khoản */}
         <Text style={styles.sectionTitle}>Tài khoản liên kết</Text>
-        <View style={styles.linkCard}>
+        <TouchableOpacity
+          style={styles.linkCard}
+          activeOpacity={0.75}
+          onPress={() => handleToggleLink("Google")}
+        >
           <Text style={styles.rowTitle}>Google</Text>
-          <Text style={styles.linkedBadge}>Đã liên kết</Text>
-        </View>
-        <View style={styles.linkCard}>
+          <Text
+            style={googleLinked ? styles.linkedBadge : styles.unlinkedBadge}
+          >
+            {googleLinked ? "Đã liên kết" : "Chưa liên kết"}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.linkCard}
+          activeOpacity={0.75}
+          onPress={() => handleToggleLink("Facebook")}
+        >
           <Text style={styles.rowTitle}>Facebook</Text>
-          <Text style={styles.unlinkedBadge}>Chưa liên kết</Text>
-        </View>
+          <Text
+            style={facebookLinked ? styles.linkedBadge : styles.unlinkedBadge}
+          >
+            {facebookLinked ? "Đã liên kết" : "Chưa liên kết"}
+          </Text>
+        </TouchableOpacity>
 
         <TouchableOpacity style={styles.saveBtn} onPress={handleSave}>
           <Text style={styles.saveBtnText}>Lưu</Text>

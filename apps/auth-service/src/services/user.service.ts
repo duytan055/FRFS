@@ -5,6 +5,19 @@ import cloudinary from "../config/cloudinary";
 const fallbackFullName = (email?: string) =>
   email ? email.split("@")[0] : "Người dùng mới";
 
+const normalizeGenderForDb = (gender?: string): string | undefined => {
+  if (gender === undefined) return undefined;
+  const trimmed = gender.trim();
+  if (!trimmed) return undefined;
+
+  const lower = trimmed.toLowerCase();
+  if (["nam", "male", "m"].includes(lower)) return "male";
+  if (["nữ", "nu", "female", "f"].includes(lower)) return "female";
+  if (["khác", "khac", "other", "o"].includes(lower)) return "other";
+
+  return undefined;
+};
+
 export const getMe = async (userId: string) => {
   const user = await prisma.user.findUnique({
     where: { id: userId },
@@ -76,15 +89,33 @@ export const updateProfile = async (
     dob?: string;
     address?: string;
     phone?: string;
+    email?: string;
+    avatarUrl?: string;
   },
 ) => {
-  const { phone, dob, fullName, ...profileFields } = data;
+  const { phone, email, dob, fullName, nickname, gender, address, avatarUrl } =
+    data;
 
   const existingUser = await prisma.user.findUnique({
     where: { id: userId },
-    select: { email: true },
+    select: { id: true, email: true },
   });
   if (!existingUser) throw new Error("Không tìm thấy người dùng");
+
+  let normalizedEmail: string | undefined;
+  if (email !== undefined) {
+    const cleaned = email.trim().toLowerCase();
+    if (cleaned && cleaned !== existingUser.email.toLowerCase()) {
+      const emailOwner = await prisma.user.findUnique({
+        where: { email: cleaned },
+        select: { id: true },
+      });
+      if (emailOwner && emailOwner.id !== userId) {
+        throw new Error("Email này đã được sử dụng bởi tài khoản khác");
+      }
+      normalizedEmail = cleaned;
+    }
+  }
 
   let parsedDob: Date | undefined;
   if (dob) {
@@ -95,29 +126,63 @@ export const updateProfile = async (
     parsedDob = d;
   }
 
+  const dbGender = normalizeGenderForDb(gender);
+
+  const profileCreateData: Record<string, any> = {
+    fullName:
+      fullName?.trim() ||
+      fallbackFullName(normalizedEmail || existingUser.email),
+  };
+  const profileUpdateData: Record<string, any> = {};
+
+  if (fullName !== undefined && fullName.trim()) {
+    profileUpdateData.fullName = fullName.trim();
+  }
+  if (nickname !== undefined) {
+    profileCreateData.nickname = nickname.trim() || null;
+    profileUpdateData.nickname = nickname.trim() || null;
+  }
+  if (dbGender !== undefined) {
+    profileCreateData.gender = dbGender;
+    profileUpdateData.gender = dbGender;
+  }
+  if (address !== undefined) {
+    profileCreateData.address = address.trim() || null;
+    profileUpdateData.address = address.trim() || null;
+  }
+  if (avatarUrl !== undefined && avatarUrl.trim()) {
+    profileCreateData.avatarUrl = avatarUrl.trim();
+    profileUpdateData.avatarUrl = avatarUrl.trim();
+  }
+  if (parsedDob) {
+    profileCreateData.dob = parsedDob;
+    profileUpdateData.dob = parsedDob;
+  }
+
   const updatedUser = await prisma.user.update({
     where: { id: userId },
     data: {
-      ...(phone !== undefined ? { phone } : {}),
+      ...(phone !== undefined ? { phone: phone.trim() || null } : {}),
+      ...(normalizedEmail ? { email: normalizedEmail } : {}),
       profile: {
         upsert: {
-          create: {
-            fullName: fullName || fallbackFullName(existingUser.email),
-            ...profileFields,
-            ...(parsedDob ? { dob: parsedDob } : {}),
-          },
-          update: {
-            ...(fullName !== undefined ? { fullName } : {}),
-            ...profileFields,
-            ...(parsedDob ? { dob: parsedDob } : {}),
-          },
+          create: profileCreateData as any,
+          update: profileUpdateData as any,
         },
       },
     },
-    include: { profile: true },
+    select: {
+      id: true,
+      email: true,
+      phone: true,
+      isVerified: true,
+      twoFactorEnabled: true,
+      hasCompletedOnboarding: true,
+      profile: true,
+    },
   });
 
-  return updatedUser.profile;
+  return updatedUser;
 };
 
 export const changePassword = async (
@@ -147,6 +212,12 @@ export const toggleTwoFactor = async (userId: string, enabled: boolean) => {
 };
 
 export const uploadUserAvatar = async (userId: string, fileBuffer: Buffer) => {
+  const existingUser = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, email: true },
+  });
+  if (!existingUser) throw new Error("Không tìm thấy người dùng");
+
   const uploadResult = await new Promise<{ secure_url: string }>(
     (resolve, reject) => {
       const stream = cloudinary.uploader.upload_stream(
@@ -168,8 +239,15 @@ export const uploadUserAvatar = async (userId: string, fileBuffer: Buffer) => {
     },
   );
 
-  return prisma.userProfile.update({
+  return prisma.userProfile.upsert({
     where: { userId },
-    data: { avatarUrl: uploadResult.secure_url },
+    create: {
+      userId,
+      fullName: fallbackFullName(existingUser.email),
+      avatarUrl: uploadResult.secure_url,
+    },
+    update: {
+      avatarUrl: uploadResult.secure_url,
+    },
   });
 };

@@ -1,8 +1,16 @@
-import React from "react";
-import { View, Text, TouchableOpacity, StyleSheet, Alert } from "react-native";
+import React, { useState } from "react";
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+  Alert,
+  ActivityIndicator,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
+import { authApi } from "../../src/services/auth.service";
 
 const MENU_ITEMS = [
   {
@@ -37,6 +45,22 @@ const MENU_ITEMS = [
 
 export default function SettingsScreen() {
   const router = useRouter();
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  const performLogout = async () => {
+    try {
+      setLoggingOut(true);
+      await authApi.logout();
+      router.replace({
+        pathname: "/(tabs)/profile",
+        params: { loggedIn: "false" },
+      });
+    } catch {
+      Alert.alert("Lỗi", "Không thể đăng xuất lúc này, vui lòng thử lại.");
+    } finally {
+      setLoggingOut(false);
+    }
+  };
 
   const handleLogout = () => {
     Alert.alert("Đăng xuất", "Bạn có chắc muốn đăng xuất khỏi tài khoản?", [
@@ -44,33 +68,32 @@ export default function SettingsScreen() {
       {
         text: "Đăng xuất",
         style: "destructive",
-        onPress: () =>
-          router.replace({
-            pathname: "/(tabs)/profile",
-            params: { loggedIn: "false" },
-          }),
+        onPress: performLogout,
       },
     ]);
   };
 
   return (
     <SafeAreaView style={styles.container}>
-      {/* Header có nút quay lại */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+        <TouchableOpacity
+          onPress={() => router.back()}
+          style={styles.backBtn}
+          disabled={loggingOut}
+        >
           <Ionicons name="chevron-back" size={24} color="#1A1A1A" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Cài đặt</Text>
         <View style={{ width: 32 }} />
       </View>
 
-      {/* Danh sách 4 mục cài đặt */}
       <View style={styles.menuList}>
         {MENU_ITEMS.map((item) => (
           <TouchableOpacity
             key={item.id}
             style={styles.menuCard}
             activeOpacity={0.75}
+            disabled={loggingOut}
             onPress={() => router.push(item.route as any)}
           >
             <View style={styles.iconBox}>
@@ -85,14 +108,20 @@ export default function SettingsScreen() {
         ))}
       </View>
 
-      {/* Nút Đăng xuất đỏ */}
       <TouchableOpacity
-        style={styles.logoutBtn}
+        style={[styles.logoutBtn, loggingOut && { opacity: 0.7 }]}
         activeOpacity={0.85}
+        disabled={loggingOut}
         onPress={handleLogout}
       >
-        <Ionicons name="log-out-outline" size={20} color="#FFFFFF" />
-        <Text style={styles.logoutText}>Đăng xuất</Text>
+        {loggingOut ? (
+          <ActivityIndicator color="#FFFFFF" size="small" />
+        ) : (
+          <>
+            <Ionicons name="log-out-outline" size={20} color="#FFFFFF" />
+            <Text style={styles.logoutText}>Đăng xuất</Text>
+          </>
+        )}
       </TouchableOpacity>
     </SafeAreaView>
   );
