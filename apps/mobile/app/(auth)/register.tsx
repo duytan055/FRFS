@@ -58,11 +58,17 @@ export default function RegisterScreen() {
         params: { email: email.trim(), purpose: "REGISTER" },
       });
     } catch (error: any) {
+      console.log("REGISTER ERR:", {
+        url: `${error?.config?.baseURL || ""}${error?.config?.url || ""}`,
+        status: error?.response?.status,
+        data: error?.response?.data,
+        message: error?.message,
+      });
       const message =
-        error.response?.data?.message || "Đăng ký thất bại, vui lòng thử lại.";
+        error?.response?.data?.message ||
+        error?.message ||
+        "Đăng ký thất bại, vui lòng thử lại.";
       Alert.alert("Lỗi đăng ký", message);
-    } finally {
-      setLoading(false);
     }
   };
 

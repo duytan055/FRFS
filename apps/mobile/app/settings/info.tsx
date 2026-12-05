@@ -47,7 +47,6 @@ export default function InfoSettingsScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scroll}
       >
-        {/* Thẻ giới thiệu phiên bản */}
         <View style={styles.brandCard}>
           <View style={styles.logoBadge}>
             <Ionicons name="restaurant" size={32} color="#198762" />
@@ -56,7 +55,6 @@ export default function InfoSettingsScreen() {
           <Text style={styles.version}>Phiên bản v1.0.0</Text>
         </View>
 
-        {/* Các mục thông tin */}
         <View style={styles.listBox}>
           {infoRows.map((item, idx) => (
             <TouchableOpacity

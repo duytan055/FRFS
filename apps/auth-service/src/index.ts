@@ -9,6 +9,7 @@ import userRoutes from "./routes/user.routes";
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3001;
+const HOST = "0.0.0.0";
 
 app.use(cors());
 app.use(express.json());
@@ -20,8 +21,6 @@ app.get("/health", (_req, res) => {
 app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/users", userRoutes);
 
-app.listen(PORT, process.env.IP_LAN || "localhost", () => {
-  console.log(
-    `🚀 auth-service đang chạy tại http://${process.env.IP_LAN || "localhost"}:${PORT}`,
-  );
+app.listen(PORT, HOST, () => {
+  console.log(`🚀 auth-service đang chạy tại http://${HOST}:${PORT}`);
 });

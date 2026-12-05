@@ -12,36 +12,52 @@ export interface UserProfile {
   address?: string;
   avatarUrl?: string;
   hasCompletedOnboarding?: boolean;
+  twoFactorEnabled?: boolean;
 }
+
+const normalizeGenderToUi = (gender?: string): "Nam" | "Nữ" => {
+  if (!gender) return "Nam";
+  const lower = gender.trim().toLowerCase();
+  if (["nữ", "nu", "female", "f"].includes(lower)) return "Nữ";
+  return "Nam";
+};
 
 const normalizeUser = (raw: any): UserProfile | null => {
   if (!raw) return null;
-  const profile = raw.profile || {};
+  const source = raw.user || raw;
+  const profile = source.profile || {};
+  const rawGender = profile.gender || source.gender;
+
   return {
-    id: raw.id || profile.userId,
-    email: raw.email || "",
-    phone: raw.phone || "",
-    hasCompletedOnboarding: raw.hasCompletedOnboarding,
-    fullName: profile.fullName || raw.fullName || "",
-    nickname: profile.nickname || raw.nickname || "",
-    gender: profile.gender || raw.gender || "Nam",
-    dob: profile.dob || raw.dob || "",
-    address: profile.address || raw.address || "",
-    avatarUrl: profile.avatarUrl || raw.avatarUrl || "",
+    id: source.id || profile.userId,
+    email: source.email || "",
+    phone: source.phone || "",
+    hasCompletedOnboarding: source.hasCompletedOnboarding,
+    twoFactorEnabled: source.twoFactorEnabled,
+    fullName: profile.fullName || source.fullName || "",
+    nickname: profile.nickname || source.nickname || "",
+    gender: rawGender ? normalizeGenderToUi(rawGender) : "Nam",
+    dob: profile.dob || source.dob || "",
+    address: profile.address || source.address || "",
+    avatarUrl: profile.avatarUrl || source.avatarUrl || "",
   };
 };
 
 export const authApi = {
   getStoredUser: async (): Promise<UserProfile | null> => {
     const raw = await AsyncStorage.getItem("user");
-    return raw ? JSON.parse(raw) : null;
+    if (!raw) return null;
+    return normalizeUser(JSON.parse(raw));
   },
 
   saveStoredUser: async (partialUser: Partial<UserProfile>) => {
-    const current = (await authApi.getStoredUser()) || {};
-    const updated = { ...current, ...partialUser };
+    const current = (await authApi.getStoredUser()) || ({} as UserProfile);
+    const updated = normalizeUser({ ...current, ...partialUser }) || {
+      ...current,
+      ...partialUser,
+    };
     await AsyncStorage.setItem("user", JSON.stringify(updated));
-    return updated;
+    return updated as UserProfile;
   },
 
   register: async (fullName: string, email: string, password: string) => {
@@ -59,7 +75,7 @@ export const authApi = {
     purpose: "REGISTER" | "2FA" = "REGISTER",
   ) => {
     const res = await api.post("/auth/verify-otp", { email, code, purpose });
-    const data = res.data?.data;
+    const data = res.data?.data ?? res.data;
     if (data?.accessToken) {
       await AsyncStorage.setItem("accessToken", data.accessToken);
       const normalized = normalizeUser(data.user);
@@ -72,7 +88,7 @@ export const authApi = {
 
   login: async (email: string, password: string) => {
     const res = await api.post("/auth/login", { email, password });
-    const data = res.data?.data;
+    const data = res.data?.data ?? res.data;
     if (data?.accessToken) {
       await AsyncStorage.setItem("accessToken", data.accessToken);
       const normalized = normalizeUser(data.user);
@@ -89,22 +105,36 @@ export const authApi = {
     preferredDistrict: string;
   }) => {
     const res = await api.post("/users/me/onboarding", payload);
-    return res.data?.data;
+    await authApi.saveStoredUser({ hasCompletedOnboarding: true });
+    return res.data?.data ?? res.data;
   },
 
-  getProfile: async () => {
+  getProfile: async (): Promise<UserProfile | null> => {
     const res = await api.get("/users/me");
-    const normalized = normalizeUser(res.data?.data);
+    const normalized = normalizeUser(res.data?.data ?? res.data);
     if (normalized) {
       await authApi.saveStoredUser(normalized);
     }
     return normalized;
   },
 
-  updateProfile: async (payload: Partial<UserProfile>) => {
+  updateProfile: async (
+    payload: Partial<UserProfile>,
+  ): Promise<UserProfile> => {
     const res = await api.patch("/users/me", payload);
-    const normalized = normalizeUser(res.data?.data) || payload;
-    return await authApi.saveStoredUser(normalized);
+    const serverData = res.data?.data ?? res.data;
+    const normalized = normalizeUser(serverData);
+    const merged = {
+      ...payload,
+      ...(normalized || {}),
+      // Ưu tiên giá trị vừa lưu nếu server không trả lại field tương ứng
+      fullName: normalized?.fullName || payload.fullName || "",
+      phone: normalized?.phone ?? payload.phone ?? "",
+      email: normalized?.email || payload.email || "",
+      gender: payload.gender || normalized?.gender || "Nam",
+      avatarUrl: normalized?.avatarUrl || payload.avatarUrl || "",
+    };
+    return await authApi.saveStoredUser(merged);
   },
 
   uploadAvatar: async (imageUri: string) => {
@@ -123,11 +153,13 @@ export const authApi = {
       headers: { "Content-Type": "multipart/form-data" },
     });
     const avatarUrl =
-      res.data?.data?.avatarUrl || res.data?.data?.profile?.avatarUrl;
+      res.data?.data?.avatarUrl ||
+      res.data?.data?.profile?.avatarUrl ||
+      res.data?.avatarUrl;
     if (avatarUrl) {
       await authApi.saveStoredUser({ avatarUrl });
     }
-    return res.data?.data;
+    return res.data?.data ?? res.data;
   },
 
   logout: async () => {
@@ -135,6 +167,7 @@ export const authApi = {
     await AsyncStorage.removeItem("user");
   },
 };
+
 export const resendOtpApi = async (
   email: string,
   purpose: "REGISTER" | "2FA" = "REGISTER",
