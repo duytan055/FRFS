@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useCallback, useState } from "react";
 import {
   View,
   Text,
@@ -7,14 +7,48 @@ import {
   ScrollView,
   StyleSheet,
   Alert,
+  Image,
+  ActivityIndicator,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Location from "expo-location";
+import * as ImagePicker from "expo-image-picker";
 import { getAddressFromCoords } from "../src/services/mapServices";
+import { uploadPostImage, createFoodPost } from "../src/services/foodApi";
+import { consumePickedLocationDraft } from "../src/services/locationDraft";
 
 const CATEGORIES = ["Món khô", "Món nước", "Hải sản", "Ăn vặt"];
+
+type PriceValidationResult =
+  | { ok: true; value: number | undefined }
+  | { ok: false; message: string };
+
+function validatePriceInput(rawPrice: string): PriceValidationResult {
+  const trimmed = rawPrice.trim();
+  if (!trimmed) {
+    return { ok: true, value: undefined };
+  }
+
+  if (!/^\d+$/.test(trimmed)) {
+    return {
+      ok: false,
+      message:
+        "Giá tham khảo chỉ được nhập số nguyên dương (VD: 30000). Vui lòng nhập lại.",
+    };
+  }
+
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+    return {
+      ok: false,
+      message: "Giá tham khảo phải lớn hơn 0 (VD: 25000). Vui lòng nhập lại.",
+    };
+  }
+
+  return { ok: true, value: parsed };
+}
 
 export default function UploadPostModal() {
   const router = useRouter();
@@ -22,9 +56,36 @@ export default function UploadPostModal() {
   const [category, setCategory] = useState("Món khô");
   const [review, setReview] = useState("");
   const [address, setAddress] = useState("");
+  const [coords, setCoords] = useState<{ lat: number; lng: number }>({
+    lat: 13.7765,
+    lng: 109.2236,
+  });
   const [price, setPrice] = useState("");
   const [rating, setRating] = useState(5);
+  const [imageUri, setImageUri] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      const picked = consumePickedLocationDraft();
+      if (picked) {
+        setAddress(picked.address);
+        setCoords({ lat: picked.latitude, lng: picked.longitude });
+      }
+    }, []),
+  );
+
+  const handleGoToPinLocation = () => {
+    router.push({
+      pathname: "/pick-location",
+      params: {
+        address: address.trim(),
+        lat: String(coords.lat),
+        lng: String(coords.lng),
+      },
+    });
+  };
 
   const handleUseCurrentLocation = async () => {
     try {
@@ -34,23 +95,100 @@ export default function UploadPostModal() {
         Alert.alert("Thông báo", "Chưa cấp quyền vị trí.");
         return;
       }
-      const pos = await Location.getLastKnownPositionAsync({});
+
+      const pos =
+        (await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+        })) ?? (await Location.getLastKnownPositionAsync({}));
+
       const lat = pos?.coords.latitude ?? 13.7765;
       const lng = pos?.coords.longitude ?? 109.2236;
+      setCoords({ lat, lng });
+
       const addr = await getAddressFromCoords(lat, lng);
-      setAddress(addr);
+      setAddress(addr || `${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+    } catch {
+      Alert.alert("Lỗi", "Không lấy được vị trí hiện tại.");
     } finally {
       setLocating(false);
     }
   };
 
-  const handleSubmit = () => {
-    if (!name.trim()) {
-      Alert.alert("Thiếu thông tin", "Vui lòng nhập tên món hoặc quán ăn.");
+  const handlePickImage = async () => {
+    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (status !== "granted") {
+      Alert.alert("Thông báo", "Chưa cấp quyền truy cập thư viện ảnh.");
       return;
     }
-    Alert.alert("Thành công", `Đã đăng bài review "${name}"!`);
-    router.back();
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      allowsEditing: true,
+      aspect: [4, 3],
+      quality: 0.8,
+    });
+
+    if (!result.canceled && result.assets[0]?.uri) {
+      setImageUri(result.assets[0].uri);
+    }
+  };
+
+  const handleSubmit = async () => {
+    if (!name.trim()) {
+      Alert.alert(
+        "Thiếu thông tin",
+        "Vui lòng nhập tên món hoặc quán ăn trước khi đăng tải.",
+      );
+      return;
+    }
+
+    const priceResult = validatePriceInput(price);
+    if (!priceResult.ok) {
+      Alert.alert("Giá tham khảo chưa hợp lệ", priceResult.message);
+      return;
+    }
+
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+      Alert.alert(
+        "Đánh giá sao chưa hợp lệ",
+        "Vui lòng chọn số sao từ 1 đến 5.",
+      );
+      return;
+    }
+
+    if (!imageUri) {
+      Alert.alert("Thiếu ảnh", "Vui lòng chọn ảnh món ăn trước khi đăng tải.");
+      return;
+    }
+
+    try {
+      setSubmitting(true);
+
+      const imageUrl = await uploadPostImage(imageUri);
+
+      await createFoodPost({
+        name: name.trim(),
+        category,
+        caption: review.trim(),
+        imageUrl,
+        latitude: coords.lat,
+        longitude: coords.lng,
+        address:
+          address.trim() ||
+          `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`,
+        ...(priceResult.value !== undefined
+          ? { price: priceResult.value }
+          : {}),
+        rating,
+      });
+
+      Alert.alert("Thành công", `Đã đăng bài "${name.trim()}"!`);
+      router.back();
+    } catch (error: any) {
+      Alert.alert("Đăng tải thất bại", error?.message || "Có lỗi xảy ra.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -59,18 +197,24 @@ export default function UploadPostModal() {
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
       >
-        {/* Header */}
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()}>
+          <TouchableOpacity onPress={() => router.back()} disabled={submitting}>
             <Ionicons name="chevron-back" size={26} color="#1A1A1A" />
           </TouchableOpacity>
           <Text style={styles.headerTitle}>Đăng tải món, quán ăn</Text>
-          <TouchableOpacity style={styles.submitBtn} onPress={handleSubmit}>
-            <Text style={styles.submitText}>Đăng tải</Text>
+          <TouchableOpacity
+            style={[styles.submitBtn, submitting && styles.disabledBtn]}
+            onPress={handleSubmit}
+            disabled={submitting}
+          >
+            {submitting ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <Text style={styles.submitText}>Đăng tải</Text>
+            )}
           </TouchableOpacity>
         </View>
 
-        {/* Icon upload tròn ở giữa */}
         <View style={styles.uploadBadge}>
           <Ionicons name="share-outline" size={32} color="#198762" />
         </View>
@@ -78,7 +222,7 @@ export default function UploadPostModal() {
         <Text style={styles.label}>Nhập tên món, quán ăn</Text>
         <TextInput
           style={styles.input}
-          placeholder="Nhập tên...."
+          placeholder="VD: Bún chả cá Quy Nhơn"
           placeholderTextColor="#999"
           value={name}
           onChangeText={setName}
@@ -105,56 +249,81 @@ export default function UploadPostModal() {
         <Text style={styles.label}>Nhập mô tả/đánh giá</Text>
         <TextInput
           style={styles.input}
-          placeholder="Nhập mô tả/đánh giá...."
+          placeholder="VD: Nước dùng đậm đà, chả cá dai ngon..."
           placeholderTextColor="#999"
           value={review}
           onChangeText={setReview}
         />
 
-        <Text style={styles.label}>Nhập địa chỉ</Text>
+        <Text style={styles.label}>Nhập địa chỉ cụ thể</Text>
         <View style={styles.addressRow}>
           <TextInput
             style={[styles.input, { flex: 1, marginBottom: 0 }]}
-            placeholder={locating ? "Đang lấy vị trí..." : "Nhập địa chỉ...."}
+            placeholder={
+              locating ? "Đang lấy vị trí..." : "VD: 113 Nguyễn Huệ, Quy Nhơn"
+            }
             placeholderTextColor="#999"
             value={address}
             onChangeText={setAddress}
           />
-          <Text style={styles.orText}>hoặc</Text>
+          <TouchableOpacity
+            onPress={handleGoToPinLocation}
+            style={styles.pinActionBtn}
+            disabled={submitting}
+          >
+            <Text style={styles.pinActionText}>Ghim vị trí</Text>
+          </TouchableOpacity>
           <TouchableOpacity
             onPress={handleUseCurrentLocation}
-            style={styles.pinBtn}
+            style={styles.gpsBtn}
+            disabled={locating || submitting}
           >
-            <Ionicons name="location-outline" size={28} color="#1A1A1A" />
+            <Ionicons name="location-outline" size={22} color="#1A1A1A" />
           </TouchableOpacity>
         </View>
+        <Text style={styles.hintText}>
+          Tọa độ hiện tại: {coords.lat.toFixed(5)}, {coords.lng.toFixed(5)} —
+          bấm &quot;Ghim vị trí&quot; để tìm trên bản đồ và đặt ghim chính xác.
+        </Text>
 
         <Text style={styles.label}>Giá tham khảo</Text>
         <TextInput
           style={styles.input}
-          placeholder="Nhập giá..."
+          placeholder="VD: 30000"
           placeholderTextColor="#999"
-          keyboardType="numeric"
+          keyboardType="number-pad"
           value={price}
           onChangeText={setPrice}
         />
+        <Text style={styles.hintText}>
+          Mẫu: nhập số nguyên VNĐ như 30000 (30.000đ), có thể để trống.
+        </Text>
 
-        {/* Khu vực tải ảnh */}
         <View style={styles.photoHeader}>
           <Text style={styles.photoLabel}>Tải ảnh lên</Text>
-          <TouchableOpacity style={styles.photoIcon}>
+          <TouchableOpacity style={styles.photoIcon} onPress={handlePickImage}>
             <Ionicons name="image-outline" size={22} color="#1A1A1A" />
           </TouchableOpacity>
         </View>
 
-        <TouchableOpacity style={styles.photoDropzone} activeOpacity={0.8}>
-          <Ionicons name="camera-outline" size={34} color="#888" />
-          <Text style={{ color: "#777", marginTop: 6, fontSize: 13 }}>
-            Chạm để chọn ảnh món ăn
-          </Text>
+        <TouchableOpacity
+          style={styles.photoDropzone}
+          activeOpacity={0.8}
+          onPress={handlePickImage}
+        >
+          {imageUri ? (
+            <Image source={{ uri: imageUri }} style={styles.previewImage} />
+          ) : (
+            <>
+              <Ionicons name="camera-outline" size={34} color="#888" />
+              <Text style={{ color: "#777", marginTop: 6, fontSize: 13 }}>
+                Chạm để chọn ảnh món ăn
+              </Text>
+            </>
+          )}
         </TouchableOpacity>
 
-        {/* Đánh giá sao */}
+        <Text style={styles.ratingLabel}>Đánh giá sao (1 - 5 sao)</Text>
         <View style={styles.starBar}>
           {[1, 2, 3, 4, 5].map((star) => (
             <TouchableOpacity key={star} onPress={() => setRating(star)}>
@@ -185,7 +354,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderRadius: 16,
+    minWidth: 74,
+    alignItems: "center",
   },
+  disabledBtn: { opacity: 0.6 },
   submitText: { color: "#FFFFFF", fontWeight: "700", fontSize: 13 },
   uploadBadge: {
     width: 72,
@@ -211,7 +383,13 @@ const styles = StyleSheet.create({
     height: 44,
     fontSize: 14,
     color: "#1A1A1A",
+    marginBottom: 6,
+  },
+  hintText: {
+    fontSize: 12,
+    color: "#666666",
     marginBottom: 10,
+    paddingHorizontal: 4,
   },
   catRow: {
     flexDirection: "row",
@@ -230,11 +408,30 @@ const styles = StyleSheet.create({
   addressRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    marginBottom: 10,
+    gap: 6,
+    marginBottom: 4,
   },
-  orText: { fontSize: 13, fontWeight: "700", color: "#1A1A1A" },
-  pinBtn: { padding: 4 },
+  pinActionBtn: {
+    backgroundColor: "#198762",
+    paddingHorizontal: 12,
+    height: 44,
+    borderRadius: 16,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  pinActionText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  gpsBtn: {
+    width: 40,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: "#F2F4F3",
+    justifyContent: "center",
+    alignItems: "center",
+  },
   photoHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -258,7 +455,19 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     justifyContent: "center",
     alignItems: "center",
-    marginBottom: 18,
+    marginBottom: 14,
+    overflow: "hidden",
+  },
+  previewImage: {
+    width: "100%",
+    height: "100%",
+  },
+  ratingLabel: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#1A1A1A",
+    textAlign: "center",
+    marginBottom: 8,
   },
   starBar: {
     flexDirection: "row",

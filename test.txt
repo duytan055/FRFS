@@ -26,3 +26,20 @@ GET http://localhost:3001/api/v1/users/me
 
     chạy server ở apps và service muốn chạy pnpm dev
     chạy toàn bộ ở mobile/app npx expo start
+
+
+    Mở 4 terminal ở thư mục gốc D:\FRFS (hoặc dùng split terminal trong VS Code cho gọn):
+
+pnpm --filter ./apps/auth-service dev
+
+pnpm --filter ./apps/food-service dev
+
+pnpm --filter ./apps/media-service dev
+
+pnpm --filter ./apps/api-gateway dev
+
+Mở thêm 1 terminal cho mobile:
+
+cd apps/mobile
+
+npx expo start -c

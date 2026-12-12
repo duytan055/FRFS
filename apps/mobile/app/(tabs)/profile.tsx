@@ -14,43 +14,11 @@ import { useRouter, useLocalSearchParams, useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { authApi, UserProfile } from "../../src/services/auth.service";
-
-export interface UserPost {
-  id: string;
-  name: string;
-  category?: string;
-  likes?: string | number;
-  comments?: string | number;
-  date?: string;
-  image?: string;
-}
-
-const POSTS_BASE_URL =
-  process.env.EXPO_PUBLIC_POSTS_API_URL || "http://10.0.2.2:3002/api/v1/posts";
-
-async function fetchUserPosts(
-  userId?: string,
-  token?: string | null,
-): Promise<UserPost[]> {
-  if (!userId) return [];
-  try {
-    const res = await fetch(
-      `${POSTS_BASE_URL}?userId=${encodeURIComponent(userId)}`,
-      {
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-      },
-    );
-    if (!res.ok) return [];
-    const json = await res.json();
-    return Array.isArray(json)
-      ? json
-      : Array.isArray(json?.data)
-        ? json.data
-        : [];
-  } catch {
-    return [];
-  }
-}
+import {
+  fetchMyPosts,
+  deleteFoodPost,
+  FoodPostItem,
+} from "../../src/services/foodApi";
 
 const formatDisplayDob = (rawDob?: string) => {
   if (!rawDob) return "";
@@ -71,6 +39,15 @@ const formatDisplayDob = (rawDob?: string) => {
   return `${dd}/${mm}/${yyyy}`;
 };
 
+const formatPostDate = (rawDate?: string) => {
+  if (!rawDate) return "";
+  const d = new Date(rawDate);
+  if (Number.isNaN(d.getTime())) return "";
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  return `${dd}/${mm}`;
+};
+
 export default function ProfileScreen() {
   const router = useRouter();
   const { loggedIn, userName } = useLocalSearchParams<{
@@ -80,8 +57,41 @@ export default function ProfileScreen() {
 
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [posts, setPosts] = useState<UserPost[]>([]);
+  const [posts, setPosts] = useState<FoodPostItem[]>([]);
   const [loadingPosts, setLoadingPosts] = useState(false);
+  const [deletingPostId, setDeletingPostId] = useState<string | null>(null);
+
+  const handleDeletePost = (post: FoodPostItem) => {
+    if (deletingPostId) return;
+
+    Alert.alert(
+      "Xóa bài đăng",
+      `Bạn có chắc muốn xóa "${post.name}"? Hành động này không thể hoàn tác.`,
+      [
+        { text: "Hủy", style: "cancel" },
+        {
+          text: "Xóa",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              setDeletingPostId(post.id);
+              const token = await AsyncStorage.getItem("accessToken");
+              await deleteFoodPost(post.id, token || undefined);
+              setPosts((prev) => prev.filter((item) => item.id !== post.id));
+              Alert.alert("Đã xóa", `Đã xóa bài đăng "${post.name}".`);
+            } catch (error: any) {
+              Alert.alert(
+                "Xóa thất bại",
+                error?.message || "Không thể xóa bài đăng lúc này.",
+              );
+            } finally {
+              setDeletingPostId(null);
+            }
+          },
+        },
+      ],
+    );
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -113,10 +123,19 @@ export default function ProfileScreen() {
           );
 
           setLoadingPosts(true);
-          const userPosts = await fetchUserPosts(storedUser?.id, token);
-          if (active) {
-            setPosts(userPosts);
-            setLoadingPosts(false);
+          try {
+            const userPosts = await fetchMyPosts(token);
+            if (active) {
+              setPosts(userPosts);
+            }
+          } catch {
+            if (active) {
+              setPosts([]);
+            }
+          } finally {
+            if (active) {
+              setLoadingPosts(false);
+            }
           }
         } else if (loggedIn === "true") {
           setIsLoggedIn(true);
@@ -197,10 +216,15 @@ export default function ProfileScreen() {
           contentContainerStyle={styles.scroll}
           showsVerticalScrollIndicator={false}
         >
-          {/* Header */}
           <View style={styles.header}>
             <Text style={styles.title}>Hồ sơ cá nhân</Text>
             <View style={{ flexDirection: "row", gap: 10 }}>
+              <TouchableOpacity
+                style={styles.iconCircle}
+                onPress={() => router.push("/modal" as any)}
+              >
+                <Ionicons name="add-outline" size={24} color="#198762" />
+              </TouchableOpacity>
               <TouchableOpacity
                 style={styles.iconCircle}
                 onPress={handleLogout}
@@ -216,7 +240,6 @@ export default function ProfileScreen() {
             </View>
           </View>
 
-          {/* Tên & Avatar */}
           <View style={styles.userRow}>
             {profile?.avatarUrl ? (
               <Image
@@ -236,7 +259,6 @@ export default function ProfileScreen() {
             </View>
           </View>
 
-          {/* Thông tin đã nhập từ Đăng ký & Onboarding */}
           {infoItems.length > 0 ? (
             <View style={styles.infoCard}>
               {infoItems.map((item, idx) => (
@@ -263,60 +285,84 @@ export default function ProfileScreen() {
 
           <View style={styles.divider} />
 
-          {/* Danh sách bài đăng: có thì hiển thị, chưa có thì để trống */}
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Bài đăng của tôi</Text>
             {posts.length > 0 ? (
-              <TouchableOpacity>
-                <Text style={styles.seeAll}>Xem tất cả</Text>
-              </TouchableOpacity>
+              <Text style={styles.seeAll}>{posts.length} bài</Text>
             ) : null}
           </View>
 
           {loadingPosts ? (
             <ActivityIndicator color="#198762" style={{ marginVertical: 20 }} />
           ) : posts.length > 0 ? (
-            posts.map((post, index) => (
-              <View
-                key={post.id}
-                style={[
-                  styles.postRow,
-                  index < posts.length - 1 && styles.postDivider,
-                ]}
-              >
-                {post.image ? (
-                  <Image source={{ uri: post.image }} style={styles.postImg} />
-                ) : (
-                  <View style={styles.postImg} />
-                )}
-                <View style={styles.postInfo}>
-                  <View style={styles.postTitleRow}>
-                    <Text style={styles.postName}>{post.name}</Text>
-                    {post.date ? (
-                      <Text style={styles.postDate}>{post.date}</Text>
+            posts.map((post, index) => {
+              const dateLabel = formatPostDate(post.createdAt);
+              return (
+                <View
+                  key={post.id}
+                  style={[
+                    styles.postRow,
+                    index < posts.length - 1 && styles.postDivider,
+                  ]}
+                >
+                  {post.imageUrl ? (
+                    <Image
+                      source={{ uri: post.imageUrl }}
+                      style={styles.postImg}
+                    />
+                  ) : (
+                    <View style={styles.postImg} />
+                  )}
+                  <View style={styles.postInfo}>
+                    <View style={styles.postTitleRow}>
+                      <Text style={styles.postName} numberOfLines={1}>
+                        {post.name}
+                      </Text>
+                      <View style={styles.postRightMeta}>
+                        {dateLabel ? (
+                          <Text style={styles.postDate}>{dateLabel}</Text>
+                        ) : null}
+                        <TouchableOpacity
+                          style={styles.deletePostBtn}
+                          onPress={() => handleDeletePost(post)}
+                          disabled={deletingPostId === post.id}
+                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        >
+                          {deletingPostId === post.id ? (
+                            <ActivityIndicator size="small" color="#D9534F" />
+                          ) : (
+                            <Ionicons
+                              name="trash-outline"
+                              size={18}
+                              color="#D9534F"
+                            />
+                          )}
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                    {post.category ? (
+                      <Text style={styles.postCategory}>{post.category}</Text>
+                    ) : null}
+                    {typeof post.price === "number" ? (
+                      <Text style={styles.postStat}>
+                        {post.price.toLocaleString("vi-VN")}đ
+                      </Text>
+                    ) : null}
+                    {post.rating ? (
+                      <Text style={styles.postStat}>{post.rating} ★</Text>
+                    ) : null}
+                    {post.address ? (
+                      <Text style={styles.postAddress} numberOfLines={1}>
+                        {post.address}
+                      </Text>
                     ) : null}
                   </View>
-                  {post.category ? (
-                    <Text style={styles.postCategory}>{post.category}</Text>
-                  ) : null}
-                  {post.likes !== undefined && post.likes !== "" ? (
-                    <Text style={styles.postStat}>
-                      {typeof post.likes === "number"
-                        ? `${post.likes} Likes`
-                        : post.likes}
-                    </Text>
-                  ) : null}
-                  {post.comments !== undefined && post.comments !== "" ? (
-                    <Text style={styles.postStat}>
-                      {typeof post.comments === "number"
-                        ? `${post.comments} Comments`
-                        : post.comments}
-                    </Text>
-                  ) : null}
                 </View>
-              </View>
-            ))
-          ) : null}
+              );
+            })
+          ) : (
+            <Text style={styles.emptyText}>Chưa có bài đăng nào.</Text>
+          )}
         </ScrollView>
       </SafeAreaView>
     );
@@ -495,6 +541,7 @@ const styles = StyleSheet.create({
   },
   sectionTitle: { fontSize: 17, fontWeight: "800", color: "#1A1A1A" },
   seeAll: { fontSize: 13, fontWeight: "600", color: "#198762" },
+  emptyText: { fontSize: 13, color: "#777", paddingVertical: 8 },
   postRow: {
     flexDirection: "row",
     paddingVertical: 12,
@@ -515,11 +562,13 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: 8,
   },
-  postName: { fontSize: 15, fontWeight: "700", color: "#1A1A1A" },
+  postName: { fontSize: 15, fontWeight: "700", color: "#1A1A1A", flex: 1 },
   postDate: { fontSize: 11, color: "#888" },
   postCategory: { fontSize: 12, color: "#666", marginVertical: 3 },
   postStat: { fontSize: 12, fontWeight: "600", color: "#198762", marginTop: 1 },
+  postAddress: { fontSize: 12, color: "#777", marginTop: 3 },
   settingBtn: {
     width: 40,
     height: 40,
@@ -617,4 +666,14 @@ const styles = StyleSheet.create({
   menuLabel: { fontSize: 14, fontWeight: "600", color: "#1A1A1A" },
   menuRight: { flexDirection: "row", alignItems: "center", gap: 6 },
   menuValue: { fontSize: 13, color: "#198762", fontWeight: "600" },
+  postRightMeta: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  deletePostBtn: {
+    padding: 4,
+    borderRadius: 8,
+    backgroundColor: "#FDF2F2",
+  },
 });
