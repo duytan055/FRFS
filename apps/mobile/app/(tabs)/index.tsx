@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import {
   StyleSheet,
   View,
@@ -7,30 +7,104 @@ import {
   StatusBar,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons, Feather } from "@expo/vector-icons";
-import FreeFoodMap from "../../src/components/map/FreeFoodMap";
+import FreeFoodMap, { MapPlace } from "../../src/components/map/FreeFoodMap";
 import PlaceDetailSheet, {
   PlaceDetail,
 } from "../../src/components/map/PlaceDetailSheet";
+import { API_BASE_URL, FoodPostItem } from "../../src/services/foodApi";
+
+function mapPostToPlace(post: FoodPostItem): MapPlace | null {
+  const lat = Number(post.latitude);
+  const lng = Number(post.longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return null;
+  }
+
+  return {
+    id: post.id,
+    userId: post.userId,
+    name: post.name,
+    category: post.category || "Món ăn",
+    likes: "0",
+    rating: post.rating ?? 0,
+    price: post.price ?? null,
+    reviewCount: 0,
+    address: post.address,
+    image: post.imageUrl,
+    lat,
+    lng,
+    reviews: [],
+  } as MapPlace;
+}
 
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const [selectedPlace, setSelectedPlace] = useState<PlaceDetail | null>(null);
+  const [places, setPlaces] = useState<MapPlace[]>([]);
+  const [focusLocation, setFocusLocation] = useState<{
+    latitude: number;
+    longitude: number;
+  } | null>(null);
+
+  const knownPostIdsRef = useRef<Set<string>>(new Set());
+  const isFirstLoadRef = useRef(true);
+
+  const loadPosts = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/posts`);
+      const json = await res.json();
+      if (!res.ok || !json?.success || !Array.isArray(json.data)) {
+        return;
+      }
+
+      const rawPosts = json.data as FoodPostItem[];
+      const mapped = rawPosts
+        .map(mapPostToPlace)
+        .filter((item): item is MapPlace => item !== null);
+
+      setPlaces(mapped);
+
+      if (isFirstLoadRef.current) {
+        isFirstLoadRef.current = false;
+        knownPostIdsRef.current = new Set(mapped.map((p) => p.id));
+        return;
+      }
+
+      const newlyAdded = mapped.find((p) => !knownPostIdsRef.current.has(p.id));
+      knownPostIdsRef.current = new Set(mapped.map((p) => p.id));
+
+      if (newlyAdded) {
+        setFocusLocation({
+          latitude: newlyAdded.lat,
+          longitude: newlyAdded.lng,
+        });
+      }
+    } catch (error) {
+      console.log("[HomeScreen] Không tải được danh sách bài đăng:", error);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadPosts();
+    }, [loadPosts]),
+  );
 
   return (
     <View style={styles.container}>
       <StatusBar barStyle="dark-content" />
 
-      {/* 1. Bản đồ tràn toàn bộ màn hình */}
       <FreeFoodMap
+        places={places}
+        focusLocation={focusLocation}
         onSelectPlace={(place) => {
           setSelectedPlace(place);
         }}
       />
 
-      {/* 2. Thanh công cụ nổi phía trên: Nút lọc bên trái + Nút tìm kiếm bên phải */}
       <View style={[styles.topOverlay, { top: insets.top + 12 }]}>
         <TouchableOpacity
           style={styles.filterButton}
@@ -50,7 +124,6 @@ export default function HomeScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* 3. Bottom Sheet 2 nấc (HC-03 -> Chi tiết món ăn) */}
       <PlaceDetailSheet
         place={selectedPlace}
         onClose={() => setSelectedPlace(null)}

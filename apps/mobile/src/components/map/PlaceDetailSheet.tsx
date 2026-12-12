@@ -138,9 +138,7 @@ export default function PlaceDetailSheet({ place, onClose }: Props) {
         <View style={styles.ratingRow}>
           <Ionicons name="star" size={16} color="#198762" />
           <Text style={styles.ratingScore}>{place.rating.toFixed(1)} / 5</Text>
-          <Text style={styles.reviewCount}>
-            {place.reviewCount} đánh giá mẫu
-          </Text>
+          <Text style={styles.reviewCount}>{place.reviewCount} đánh giá</Text>
         </View>
 
         <Text style={styles.addressText}>Địa chỉ: {place.address}</Text>
