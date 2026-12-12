@@ -1,12 +1,19 @@
-import React, { useEffect, useState } from "react";
-import { View, StyleSheet, ActivityIndicator } from "react-native";
-import MapView, { Marker } from "react-native-maps";
+import React, { useEffect, useRef, useState } from "react";
+import { View, StyleSheet, ActivityIndicator, Image } from "react-native";
+import MapView, { Marker, Region } from "react-native-maps";
 import * as Location from "expo-location";
 import { PlaceDetail } from "./PlaceDetailSheet";
 
 export interface MapPlace extends PlaceDetail {
   lat: number;
   lng: number;
+  userId?: string;
+}
+
+interface FreeFoodMapProps {
+  places?: MapPlace[];
+  focusLocation?: { latitude: number; longitude: number } | null;
+  onSelectPlace?: (place: MapPlace) => void;
 }
 
 const SAMPLE_RESTAURANTS: MapPlace[] = [
@@ -21,21 +28,7 @@ const SAMPLE_RESTAURANTS: MapPlace[] = [
     image: "https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?w=600",
     lat: 13.7765,
     lng: 109.2236,
-    reviews: [
-      {
-        id: "r1",
-        user: "Thực khách 01",
-        rating: "5,0",
-        comment:
-          "Vỏ bánh giòn rụm, tôm đất tươi ngọt, nước chấm pha vừa miệng.",
-      },
-      {
-        id: "r2",
-        user: "Thực khách 02",
-        rating: "4,5",
-        comment: "Rau sống sạch, phục vụ nhanh dù quán rất đông vào buổi tối.",
-      },
-    ],
+    reviews: [],
   },
   {
     id: "2",
@@ -48,21 +41,7 @@ const SAMPLE_RESTAURANTS: MapPlace[] = [
     image: "https://images.unsplash.com/photo-1582878826629-29b7ad1cdc43?w=600",
     lat: 13.7812,
     lng: 109.2189,
-    reviews: [
-      {
-        id: "r3",
-        user: "Thực khách 01",
-        rating: "5,0",
-        comment:
-          "Nước dùng thanh ngọt từ xương cá, chả cá dai thơm không tanh.",
-      },
-      {
-        id: "r4",
-        user: "Thực khách 02",
-        rating: "4,5",
-        comment: "Tô đầy đặn, giá bình dân, rất đáng thử khi ghé Quy Nhơn.",
-      },
-    ],
+    reviews: [],
   },
   {
     id: "3",
@@ -75,34 +54,51 @@ const SAMPLE_RESTAURANTS: MapPlace[] = [
     image: "https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=600",
     lat: 13.7698,
     lng: 109.2281,
-    reviews: [
-      {
-        id: "r5",
-        user: "Thực khách 01",
-        rating: "5,0",
-        comment:
-          "Hải sản tươi bắt tại bể, ốc hương rang muối ớt cực kỳ đậm đà.",
-      },
-      {
-        id: "r6",
-        user: "Thực khách 02",
-        rating: "4,8",
-        comment: "Ngồi ngay sát biển mát mẻ, giá niêm yết rõ ràng.",
-      },
-    ],
+    reviews: [],
   },
 ];
 
-export default function FreeFoodMap({
-  onSelectPlace,
+function FoodPhotoMarker({
+  place,
+  onPress,
 }: {
-  onSelectPlace?: (place: PlaceDetail) => void;
+  place: MapPlace;
+  onPress: () => void;
 }) {
+  const [tracksViewChanges, setTracksViewChanges] = useState(true);
+
+  return (
+    <Marker
+      coordinate={{ latitude: place.lat, longitude: place.lng }}
+      onPress={onPress}
+      tracksViewChanges={tracksViewChanges}
+      anchor={{ x: 0.5, y: 0.5 }}
+    >
+      <View style={styles.markerRing}>
+        <Image
+          source={{ uri: place.image }}
+          style={styles.markerAvatar}
+          resizeMode="cover"
+          onLoadEnd={() => setTracksViewChanges(false)}
+        />
+      </View>
+    </Marker>
+  );
+}
+
+export default function FreeFoodMap({
+  places,
+  focusLocation,
+  onSelectPlace,
+}: FreeFoodMapProps) {
+  const mapRef = useRef<MapView | null>(null);
   const [userLocation, setUserLocation] = useState<{
     latitude: number;
     longitude: number;
   } | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const markersToRender = places ?? [];
 
   useEffect(() => {
     (async () => {
@@ -140,6 +136,21 @@ export default function FreeFoodMap({
     })();
   }, []);
 
+  useEffect(() => {
+    if (!loading && userLocation && focusLocation && mapRef.current) {
+      const targetRegion: Region = {
+        latitude: focusLocation.latitude,
+        longitude: focusLocation.longitude,
+        latitudeDelta: 0.01,
+        longitudeDelta: 0.01,
+      };
+      const timer = setTimeout(() => {
+        mapRef.current?.animateToRegion(targetRegion, 700);
+      }, 150);
+      return () => clearTimeout(timer);
+    }
+  }, [focusLocation, loading, userLocation]);
+
   if (loading || !userLocation) {
     return (
       <View style={styles.loader}>
@@ -151,21 +162,21 @@ export default function FreeFoodMap({
   return (
     <View style={styles.container}>
       <MapView
+        ref={mapRef}
         style={styles.map}
         mapType="standard"
         initialRegion={{
-          latitude: 13.7765,
-          longitude: 109.2236,
+          latitude: focusLocation?.latitude ?? userLocation.latitude,
+          longitude: focusLocation?.longitude ?? userLocation.longitude,
           latitudeDelta: 0.025,
           longitudeDelta: 0.025,
         }}
         showsUserLocation={true}
       >
-        {SAMPLE_RESTAURANTS.map((place) => (
-          <Marker
+        {markersToRender.map((place) => (
+          <FoodPhotoMarker
             key={place.id}
-            coordinate={{ latitude: place.lat, longitude: place.lng }}
-            pinColor="#198762"
+            place={place}
             onPress={() => onSelectPlace && onSelectPlace(place)}
           />
         ))}
@@ -178,4 +189,23 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   map: { width: "100%", height: "100%" },
   loader: { flex: 1, justifyContent: "center", alignItems: "center" },
+  markerRing: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    padding: 3,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 2,
+    borderColor: "#198762",
+    elevation: 5,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 3.5,
+  },
+  markerAvatar: {
+    width: "100%",
+    height: "100%",
+    borderRadius: 23,
+  },
 });

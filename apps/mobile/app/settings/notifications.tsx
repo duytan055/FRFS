@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   View,
   Text,
@@ -11,6 +11,9 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+
+const NOTIF_PREFS_KEY = "@frfs_notification_prefs";
 
 export default function NotificationSettingsScreen() {
   const router = useRouter();
@@ -18,6 +21,44 @@ export default function NotificationSettingsScreen() {
   const [nearbyPlaces, setNearbyPlaces] = useState(true);
   const [promotions, setPromotions] = useState(false);
   const [soundAndVibrate, setSoundAndVibrate] = useState(true);
+
+  useEffect(() => {
+    const loadPrefs = async () => {
+      try {
+        const raw = await AsyncStorage.getItem(NOTIF_PREFS_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (typeof parsed.likesAndComments === "boolean")
+          setLikesAndComments(parsed.likesAndComments);
+        if (typeof parsed.nearbyPlaces === "boolean")
+          setNearbyPlaces(parsed.nearbyPlaces);
+        if (typeof parsed.promotions === "boolean")
+          setPromotions(parsed.promotions);
+        if (typeof parsed.soundAndVibrate === "boolean")
+          setSoundAndVibrate(parsed.soundAndVibrate);
+      } catch {
+        // Giữ giá trị mặc định nếu lỗi đọc
+      }
+    };
+    loadPrefs();
+  }, []);
+
+  const handleSave = async () => {
+    try {
+      await AsyncStorage.setItem(
+        NOTIF_PREFS_KEY,
+        JSON.stringify({
+          likesAndComments,
+          nearbyPlaces,
+          promotions,
+          soundAndVibrate,
+        }),
+      );
+      Alert.alert("Thành công", "Đã lưu cài đặt thông báo.");
+    } catch {
+      Alert.alert("Lỗi", "Không thể lưu cài đặt thông báo lúc này.");
+    }
+  };
 
   const items = [
     {
@@ -78,10 +119,7 @@ export default function NotificationSettingsScreen() {
           </View>
         ))}
 
-        <TouchableOpacity
-          style={styles.saveBtn}
-          onPress={() => Alert.alert("Thành công", "Đã lưu cài đặt thông báo.")}
-        >
+        <TouchableOpacity style={styles.saveBtn} onPress={handleSave}>
           <Text style={styles.saveBtnText}>Lưu</Text>
         </TouchableOpacity>
       </ScrollView>

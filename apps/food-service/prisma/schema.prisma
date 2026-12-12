@@ -1,0 +1,33 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["multiSchema"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  schemas  = ["food_schema"]
+}
+
+model FoodPost {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  authorName  String?  @map("author_name") @db.VarChar(100)
+  name        String   @db.VarChar(150) // Tên món ăn hoặc quán ăn
+  category    String   @default("Món ăn") @db.VarChar(60)
+  caption     String?  @db.Text
+  price       Int?     // Giá tham khảo (VNĐ)
+  rating      Int?     @db.SmallInt // Đánh giá 1 - 5 sao
+  imageUrl    String   @map("image_url") @db.Text // Chỉ lưu URL ảnh trên Cloudinary
+  latitude    Float
+  longitude   Float
+  address     String   @db.Text
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  @@index([createdAt(sort: Desc)], map: "idx_food_posts_created_at")
+  @@index([latitude, longitude], map: "idx_food_posts_lat_lng")
+  @@index([userId, createdAt(sort: Desc)], map: "idx_food_posts_user_id_created")
+  @@map("food_posts")
+  @@schema("food_schema")
+}

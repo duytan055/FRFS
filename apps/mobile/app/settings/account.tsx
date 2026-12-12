@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -10,76 +10,114 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
+  Image,
 } from "react-native";
+import type { ComponentRef } from "react";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { authApi } from "../../src/services/auth.service";
+import * as ImagePicker from "expo-image-picker";
+import { authApi, UserProfile } from "../../src/services/auth.service";
 
 type GenderOption = "Nam" | "Nữ";
 
 export default function AccountSettingsScreen() {
   const router = useRouter();
-  const phoneInputRef = useRef<TextInput>(null);
-  const emailInputRef = useRef<TextInput>(null);
+  const phoneInputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const emailInputRef = useRef<ComponentRef<typeof TextInput>>(null);
 
   const [userId, setUserId] = useState("00001");
   const [nickname, setNickname] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
+  const [avatarUri, setAvatarUri] = useState("");
+  const [selectedNewAvatar, setSelectedNewAvatar] = useState<string | null>(
+    null,
+  );
   const [editingPhone, setEditingPhone] = useState(false);
   const [editingEmail, setEditingEmail] = useState(false);
   const [gender, setGender] = useState<GenderOption>("Nam");
   const [saving, setSaving] = useState(false);
   const [loadingProfile, setLoadingProfile] = useState(true);
 
-  const applyUserData = (user: any) => {
+  const applyUserData = useCallback((user: Partial<UserProfile> | null) => {
     if (!user) return;
     if (user.id) setUserId(String(user.id).slice(0, 8));
-    if (typeof user.fullName === "string" && user.fullName.trim()) {
+    if (typeof user.fullName === "string") {
       setNickname(user.fullName);
     }
-    if (typeof user.phone === "string" && user.phone.trim()) {
+    if (typeof user.phone === "string") {
       setPhone(user.phone);
     }
-    if (typeof user.email === "string" && user.email.trim()) {
+    if (typeof user.email === "string") {
       setEmail(user.email);
+    }
+    if (typeof user.avatarUrl === "string") {
+      setAvatarUri(user.avatarUrl);
     }
     if (user.gender === "Nam" || user.gender === "Nữ") {
       setGender(user.gender);
     }
-  };
-
-  useEffect(() => {
-    let active = true;
-
-    const loadUserInfo = async () => {
-      try {
-        const localUser = await authApi.getStoredUser();
-        if (localUser && active) {
-          applyUserData(localUser);
-        }
-
-        const remoteUser = await authApi.getProfile();
-        if (remoteUser && active) {
-          applyUserData(remoteUser);
-          await authApi.saveStoredUser({
-            ...localUser,
-            ...remoteUser,
-          });
-        }
-      } catch {
-        // Giữ dữ liệu local nếu offline hoặc endpoint chưa sẵn sàng
-      } finally {
-        if (active) setLoadingProfile(false);
-      }
-    };
-
-    loadUserInfo();
-    return () => {
-      active = false;
-    };
   }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+
+      const loadUserInfo = async () => {
+        try {
+          setLoadingProfile(true);
+          const localUser = await authApi.getStoredUser();
+          if (localUser && active) {
+            applyUserData(localUser);
+          }
+
+          const remoteUser = await authApi.getProfile();
+          if (remoteUser && active) {
+            applyUserData(remoteUser);
+          }
+        } catch {
+          // Giữ dữ liệu local nếu mất mạng hoặc chưa có token
+        } finally {
+          if (active) setLoadingProfile(false);
+        }
+      };
+
+      loadUserInfo();
+      return () => {
+        active = false;
+      };
+    }, [applyUserData]),
+  );
+
+  const handlePickAvatar = async () => {
+    try {
+      const permission =
+        await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert(
+          "Quyền truy cập ảnh",
+          "Vui lòng cấp quyền truy cập thư viện ảnh để chọn ảnh đại diện.",
+        );
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.8,
+      });
+
+      if (!result.canceled && result.assets[0]?.uri) {
+        const uri = result.assets[0].uri;
+        setAvatarUri(uri);
+        setSelectedNewAvatar(uri);
+      }
+    } catch {
+      Alert.alert("Lỗi", "Không thể mở thư viện ảnh lúc này.");
+    }
+  };
 
   const toggleEditPhone = () => {
     const next = !editingPhone;
@@ -107,6 +145,11 @@ export default function AccountSettingsScreen() {
       return;
     }
 
+    if (trimmedPhone && !/^[0-9+\-\s]{8,15}$/.test(trimmedPhone)) {
+      Alert.alert("Thông báo", "Số điện thoại chưa hợp lệ.");
+      return;
+    }
+
     if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       Alert.alert("Thông báo", "Email chưa đúng định dạng.");
       return;
@@ -115,7 +158,7 @@ export default function AccountSettingsScreen() {
     setEditingPhone(false);
     setEditingEmail(false);
 
-    const payload = {
+    const payload: Partial<UserProfile> = {
       fullName: trimmedName,
       phone: trimmedPhone,
       email: trimmedEmail,
@@ -124,24 +167,35 @@ export default function AccountSettingsScreen() {
 
     try {
       setSaving(true);
-      await authApi.updateProfile(payload);
-      const currentStored = (await authApi.getStoredUser()) || {};
-      await authApi.saveStoredUser({ ...currentStored, ...payload });
+      let finalAvatar = avatarUri;
+
+      if (selectedNewAvatar) {
+        const uploadRes = await authApi.uploadAvatar(selectedNewAvatar);
+        finalAvatar =
+          uploadRes?.avatarUrl ||
+          uploadRes?.profile?.avatarUrl ||
+          selectedNewAvatar;
+        setSelectedNewAvatar(null);
+      }
+
+      const savedUser = await authApi.updateProfile({
+        ...payload,
+        ...(finalAvatar ? { avatarUrl: finalAvatar } : {}),
+      });
+
+      // Cập nhật lại ngay trên trang hiện tại
+      applyUserData(savedUser);
 
       Alert.alert("Thành công", "Đã cập nhật thông tin tài khoản.", [
         { text: "OK", onPress: () => router.back() },
       ]);
     } catch (error: any) {
-      const currentStored = (await authApi.getStoredUser()) || {};
-      await authApi.saveStoredUser({ ...currentStored, ...payload });
-
       const serverMsg =
         error?.response?.data?.message ||
-        "Chưa đồng bộ được lên máy chủ, thông tin đã được lưu tạm trên thiết bị.";
+        error?.message ||
+        "Không thể cập nhật thông tin lên máy chủ.";
 
-      Alert.alert("Đã lưu cục bộ", serverMsg, [
-        { text: "OK", onPress: () => router.back() },
-      ]);
+      Alert.alert("Cập nhật thất bại", serverMsg);
     } finally {
       setSaving(false);
     }
@@ -170,19 +224,17 @@ export default function AccountSettingsScreen() {
           contentContainerStyle={styles.scroll}
           keyboardShouldPersistTaps="handled"
         >
-          {/* Avatar + Nút sửa + ID */}
           <View style={styles.avatarSection}>
             <View style={styles.avatarCircle}>
-              <Ionicons name="person-outline" size={44} color="#198762" />
+              {avatarUri ? (
+                <Image source={{ uri: avatarUri }} style={styles.avatarImg} />
+              ) : (
+                <Ionicons name="person-outline" size={44} color="#198762" />
+              )}
               <TouchableOpacity
                 style={styles.editAvatarBtn}
                 disabled={saving}
-                onPress={() =>
-                  Alert.alert(
-                    "Ảnh đại diện",
-                    "Tính năng chọn ảnh đại diện đang được hoàn thiện.",
-                  )
-                }
+                onPress={handlePickAvatar}
               >
                 <Ionicons name="create-outline" size={16} color="#1A1A1A" />
               </TouchableOpacity>
@@ -192,7 +244,6 @@ export default function AccountSettingsScreen() {
 
           <View style={styles.divider} />
 
-          {/* Biệt danh */}
           <View style={styles.labelRow}>
             <Text style={styles.label}>Biệt danh</Text>
             <Text style={styles.hintText}>(đổi sau 30 ngày)</Text>
@@ -206,7 +257,6 @@ export default function AccountSettingsScreen() {
             editable={!saving && !loadingProfile}
           />
 
-          {/* Số điện thoại + Nút Sửa */}
           <Text style={styles.label}>Số điện thoại</Text>
           <View style={styles.inlineRow}>
             <TextInput
@@ -234,7 +284,6 @@ export default function AccountSettingsScreen() {
             </TouchableOpacity>
           </View>
 
-          {/* Email + Nút Sửa */}
           <Text style={styles.label}>Email</Text>
           <View style={styles.inlineRow}>
             <TextInput
@@ -263,7 +312,6 @@ export default function AccountSettingsScreen() {
             </TouchableOpacity>
           </View>
 
-          {/* Giới tính */}
           <View style={styles.genderRow}>
             <Text style={[styles.label, { marginBottom: 0 }]}>Giới tính</Text>
             <View style={styles.genderPill}>
@@ -304,7 +352,6 @@ export default function AccountSettingsScreen() {
             </View>
           </View>
 
-          {/* Nút Lưu */}
           <TouchableOpacity
             style={[styles.saveBtn, saving && { opacity: 0.7 }]}
             onPress={handleSave}
@@ -342,6 +389,12 @@ const styles = StyleSheet.create({
     backgroundColor: "#C5D8CE",
     justifyContent: "center",
     alignItems: "center",
+    overflow: "visible",
+  },
+  avatarImg: {
+    width: 90,
+    height: 90,
+    borderRadius: 45,
   },
   editAvatarBtn: {
     position: "absolute",
