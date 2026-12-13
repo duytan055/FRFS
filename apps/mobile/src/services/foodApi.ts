@@ -60,6 +60,88 @@ export interface FoodPostItem {
   createdAt: string;
 }
 
+export interface NotificationItem {
+  id: string;
+  recipientUserId: string;
+  actorUserId: string;
+  actorName?: string | null;
+  postId: string;
+  postName: string;
+  reviewId?: string | null;
+  type: "REVIEW_RATING" | "REVIEW_COMMENT" | "REVIEW_REPLY" | string;
+  message: string;
+  isRead: boolean;
+  createdAt: string;
+}
+
+export interface NotificationsResponse {
+  notifications: NotificationItem[];
+  unreadCount: number;
+}
+
+export async function fetchNotifications(
+  explicitToken?: string,
+): Promise<NotificationsResponse> {
+  const token = await getToken(explicitToken);
+  if (!token) {
+    throw new Error(
+      "Không tìm thấy accessToken trong AsyncStorage, hãy đăng nhập trước.",
+    );
+  }
+
+  const res = await fetch(`${API_BASE_URL}/notifications`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json?.success === false) {
+    throw new Error(json?.message || "Không tải được danh sách thông báo.");
+  }
+
+  const data = json?.data || {};
+  return {
+    notifications: (data.notifications || []) as NotificationItem[],
+    unreadCount: Number(data.unreadCount ?? 0),
+  };
+}
+
+export async function markNotificationRead(
+  notificationId: string,
+  explicitToken?: string,
+): Promise<void> {
+  const cleanId = notificationId.trim();
+  if (!cleanId) return;
+
+  const token = await getToken(explicitToken);
+  if (!token) return;
+
+  await fetch(
+    `${API_BASE_URL}/notifications/${encodeURIComponent(cleanId)}/read`,
+    {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+    },
+  ).catch(() => undefined);
+}
+
+export async function markAllNotificationsRead(
+  explicitToken?: string,
+): Promise<void> {
+  const token = await getToken(explicitToken);
+  if (!token) return;
+
+  await fetch(`${API_BASE_URL}/notifications/read-all`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+  }).catch(() => undefined);
+}
+
 async function getToken(explicitToken?: string): Promise<string> {
   if (explicitToken && explicitToken.trim()) {
     return explicitToken.trim();
@@ -223,6 +305,25 @@ export async function fetchMyPosts(
   return (json.data || []) as FoodPostItem[];
 }
 
+export async function fetchFoodPostById(
+  postId: string,
+): Promise<FoodPostItem | null> {
+  const cleanId = postId.trim();
+  if (!cleanId) return null;
+
+  const res = await fetch(
+    `${API_BASE_URL}/posts/${encodeURIComponent(cleanId)}`,
+  );
+  if (res.status === 404) return null;
+
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json?.success === false) {
+    throw new Error(json?.message || "Không tải được thông tin bài đăng.");
+  }
+
+  return (json.data || null) as FoodPostItem | null;
+}
+
 export async function deleteFoodPost(
   postId: string,
   explicitToken?: string,
@@ -254,4 +355,152 @@ export async function deleteFoodPost(
   if (!res.ok || json?.success === false) {
     throw new Error(json?.message || "Xóa bài đăng thất bại");
   }
+}
+
+export interface PostReviewItem {
+  id: string;
+  postId: string;
+  userId: string;
+  authorName?: string | null;
+  rating?: number | null;
+  comment?: string | null;
+  imageUrl?: string | null;
+  parentId?: string | null;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface PostReviewsResponse {
+  reviews: PostReviewItem[];
+  reviewCount: number;
+  avgRating: number;
+}
+
+export interface UpsertPostReviewPayload {
+  rating?: number | null;
+  comment?: string | null;
+  imageUrl?: string | null;
+  authorName?: string | null;
+  parentId?: string | null;
+}
+
+export interface RankedFoodPostItem extends FoodPostItem {
+  reviewCount: number;
+  avgRating: number;
+  bayesScore: number;
+}
+
+export async function fetchPostReviews(
+  postId: string,
+): Promise<PostReviewsResponse> {
+  const cleanId = postId.trim();
+  if (!cleanId) {
+    throw new Error("Thiếu mã bài đăng hợp lệ.");
+  }
+
+  const res = await fetch(
+    `${API_BASE_URL}/posts/${encodeURIComponent(cleanId)}/reviews`,
+  );
+  const json = await res.json().catch(() => ({}));
+
+  if (!res.ok || json?.success === false) {
+    throw new Error(json?.message || "Không tải được danh sách đánh giá.");
+  }
+
+  const data = json?.data || {};
+  return {
+    reviews: (data.reviews || []) as PostReviewItem[],
+    reviewCount: Number(data.reviewCount ?? 0),
+    avgRating: Number(data.avgRating ?? 0),
+  };
+}
+
+export async function upsertPostReview(
+  postId: string,
+  payload: UpsertPostReviewPayload,
+  explicitToken?: string,
+): Promise<PostReviewItem> {
+  const cleanId = postId.trim();
+  if (!cleanId) {
+    throw new Error("Thiếu mã bài đăng hợp lệ.");
+  }
+
+  const token = await getToken(explicitToken);
+  if (!token) {
+    throw new Error(
+      "Không tìm thấy accessToken trong AsyncStorage, hãy đăng nhập trước.",
+    );
+  }
+
+  const res = await fetch(
+    `${API_BASE_URL}/posts/${encodeURIComponent(cleanId)}/reviews`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    },
+  );
+
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json?.success === false) {
+    throw new Error(json?.message || "Không thể gửi đánh giá.");
+  }
+
+  return json.data as PostReviewItem;
+}
+
+export async function deletePostReview(
+  postId: string,
+  reviewId: string,
+  explicitToken?: string,
+): Promise<void> {
+  const cleanPostId = postId.trim();
+  const cleanReviewId = reviewId.trim();
+  if (!cleanPostId || !cleanReviewId) {
+    throw new Error("Thiếu mã bài đăng hoặc mã đánh giá.");
+  }
+
+  const token = await getToken(explicitToken);
+  if (!token) {
+    throw new Error(
+      "Không tìm thấy accessToken trong AsyncStorage, hãy đăng nhập trước.",
+    );
+  }
+
+  const res = await fetch(
+    `${API_BASE_URL}/posts/${encodeURIComponent(cleanPostId)}/reviews/${encodeURIComponent(cleanReviewId)}`,
+    {
+      method: "DELETE",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+    },
+  );
+
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json?.success === false) {
+    throw new Error(json?.message || "Xóa đánh giá thất bại.");
+  }
+}
+
+export async function fetchRankedFoodPosts(
+  minReviewsWeight?: number,
+): Promise<RankedFoodPostItem[]> {
+  const query =
+    typeof minReviewsWeight === "number" && minReviewsWeight >= 1
+      ? `?m=${Math.floor(minReviewsWeight)}`
+      : "";
+
+  const res = await fetch(`${API_BASE_URL}/posts/rankings${query}`);
+  const json = await res.json().catch(() => ({}));
+
+  if (!res.ok || json?.success === false) {
+    throw new Error(json?.message || "Không tải được bảng xếp hạng món ăn.");
+  }
+
+  return (json.data || []) as RankedFoodPostItem[];
 }

@@ -43,3 +43,6 @@ Mở thêm 1 terminal cho mobile:
 cd apps/mobile
 
 npx expo start -c
+
+npx prisma db push
+npx prisma generate
