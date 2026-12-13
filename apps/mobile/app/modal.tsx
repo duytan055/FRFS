@@ -282,8 +282,8 @@ export default function UploadPostModal() {
           </TouchableOpacity>
         </View>
         <Text style={styles.hintText}>
-          Tọa độ hiện tại: {coords.lat.toFixed(5)}, {coords.lng.toFixed(5)} —
-          bấm &quot;Ghim vị trí&quot; để tìm trên bản đồ và đặt ghim chính xác.
+          Sau khi nhập địa chỉ, bấm &quot;Ghim vị trí&quot; để tìm trên bản đồ
+          và đặt ghim chính xác.
         </Text>
 
         <Text style={styles.label}>Giá tham khảo</Text>
@@ -296,7 +296,7 @@ export default function UploadPostModal() {
           onChangeText={setPrice}
         />
         <Text style={styles.hintText}>
-          Mẫu: nhập số nguyên VNĐ như 30000 (30.000đ), có thể để trống.
+          Nhập số nguyên VNĐ như 30000 (30.000đ), có thể để trống.
         </Text>
 
         <View style={styles.photoHeader}>

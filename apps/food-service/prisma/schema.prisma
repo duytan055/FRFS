@@ -10,24 +10,70 @@ datasource db {
 }
 
 model FoodPost {
-  id          String   @id @default(uuid()) @db.Uuid
-  userId      String   @map("user_id") @db.Uuid
-  authorName  String?  @map("author_name") @db.VarChar(100)
-  name        String   @db.VarChar(150) // Tên món ăn hoặc quán ăn
-  category    String   @default("Món ăn") @db.VarChar(60)
-  caption     String?  @db.Text
-  price       Int?     // Giá tham khảo (VNĐ)
-  rating      Int?     @db.SmallInt // Đánh giá 1 - 5 sao
-  imageUrl    String   @map("image_url") @db.Text // Chỉ lưu URL ảnh trên Cloudinary
+  id          String       @id @default(uuid()) @db.Uuid
+  userId      String       @map("user_id") @db.Uuid
+  authorName  String?      @map("author_name") @db.VarChar(100)
+  name        String       @db.VarChar(150) // Tên món ăn hoặc quán ăn
+  category    String       @default("Món ăn") @db.VarChar(60)
+  caption     String?      @db.Text
+  price       Int?         // Giá tham khảo (VNĐ)
+  rating      Int?         @db.SmallInt // Đánh giá 1 - 5 sao gợi ý ban đầu
+  imageUrl    String       @map("image_url") @db.Text // Chỉ lưu URL ảnh trên Cloudinary
   latitude    Float
   longitude   Float
-  address     String   @db.Text
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+  address     String       @db.Text
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt   DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  reviews     PostReview[]
+  notifications Notification[]
 
   @@index([createdAt(sort: Desc)], map: "idx_food_posts_created_at")
   @@index([latitude, longitude], map: "idx_food_posts_lat_lng")
   @@index([userId, createdAt(sort: Desc)], map: "idx_food_posts_user_id_created")
   @@map("food_posts")
+  @@schema("food_schema")
+}
+
+model PostReview {
+  id            String       @id @default(uuid()) @db.Uuid
+  postId        String       @map("post_id") @db.Uuid
+  userId        String       @map("user_id") @db.Uuid
+  authorName    String?      @map("author_name") @db.VarChar(100)
+  rating        Int?         @db.SmallInt // Chỉ lưu khi là lần đánh giá sao đầu tiên của user trên bài
+  comment       String?      @db.Text
+  imageUrl      String?      @map("image_url") @db.Text
+  parentId      String?      @map("parent_id") @db.Uuid // Trỏ tới bình luận đầu tiên của user này trên bài
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt     DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  post          FoodPost     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  parent        PostReview?  @relation("ReviewThread", fields: [parentId], references: [id], onDelete: Cascade)
+  replies       PostReview[] @relation("ReviewThread")
+
+  @@index([postId, createdAt(sort: Desc)], map: "idx_post_reviews_post_created")
+  @@index([postId, userId], map: "idx_post_reviews_post_user")
+  @@map("post_reviews")
+  @@schema("food_schema")
+}
+
+model Notification {
+  id               String   @id @default(uuid()) @db.Uuid
+  recipientUserId  String   @map("recipient_user_id") @db.Uuid
+  actorUserId      String   @map("actor_user_id") @db.Uuid
+  actorName        String?  @map("actor_name") @db.VarChar(120)
+  postId           String   @map("post_id") @db.Uuid
+  postName         String   @map("post_name") @db.VarChar(200)
+  reviewId         String?  @map("review_id") @db.Uuid
+  type             String   @db.VarChar(40) // "REVIEW_RATING" | "REVIEW_COMMENT"
+  message          String   @db.Text
+  isRead           Boolean  @default(false) @map("is_read")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  post             FoodPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@index([recipientUserId, createdAt(sort: Desc)], map: "idx_notifications_recipient_created")
+  @@index([recipientUserId, isRead], map: "idx_notifications_recipient_read")
+  @@map("notifications")
   @@schema("food_schema")
 }

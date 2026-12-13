@@ -1,4 +1,10 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   View,
   Text,
@@ -9,11 +15,23 @@ import {
   PanResponder,
   TouchableOpacity,
   ScrollView,
+  TextInput,
+  ActivityIndicator,
+  Alert,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import * as ImagePicker from "expo-image-picker";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+
+import {
+  deletePostReview,
+  fetchPostReviews,
+  PostReviewItem,
+  uploadPostImage,
+  upsertPostReview,
+} from "../../services/foodApi";
 
 const { height: SCREEN_HEIGHT } = Dimensions.get("window");
-
 const SNAP_FULL = SCREEN_HEIGHT * 0.08;
 const SNAP_HALF = SCREEN_HEIGHT * 0.5;
 const SNAP_CLOSED = SCREEN_HEIGHT;
@@ -27,18 +45,88 @@ export interface PlaceDetail {
   reviewCount: number;
   address: string;
   image: string;
-  reviews: { id: string; user: string; rating: string; comment: string }[];
+  reviews?: { id: string; user: string; rating: string; comment: string }[];
 }
 
 interface Props {
   place: PlaceDetail | null;
+  currentUserId?: string | null;
   onClose: () => void;
+  onReviewChanged?: () => void;
 }
 
-export default function PlaceDetailSheet({ place, onClose }: Props) {
+interface ThreadedReviewGroup {
+  root: PostReviewItem;
+  replies: PostReviewItem[];
+}
+
+export default function PlaceDetailSheet({
+  place,
+  currentUserId,
+  onClose,
+  onReviewChanged,
+}: Props) {
   const translateY = useRef(new Animated.Value(SNAP_CLOSED)).current;
   const currentSnap = useRef(SNAP_CLOSED);
   const [isExpanded, setIsExpanded] = useState(false);
+
+  const [resolvedUserId, setResolvedUserId] = useState<string | null>(
+    currentUserId ?? null,
+  );
+
+  const [reviews, setReviews] = useState<PostReviewItem[]>([]);
+  const [loadingReviews, setLoadingReviews] = useState(false);
+  const [displayRating, setDisplayRating] = useState<number>(0);
+  const [displayCount, setDisplayCount] = useState<number>(0);
+
+  const [selectedStars, setSelectedStars] = useState<number>(5);
+  const [commentText, setCommentText] = useState<string>("");
+  const [comparisonImageUrl, setComparisonImageUrl] = useState<string | null>(
+    null,
+  );
+  const [replyTarget, setReplyTarget] = useState<PostReviewItem | null>(null);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [openMenuReviewId, setOpenMenuReviewId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+
+    const syncUserId = async () => {
+      if (currentUserId && currentUserId.trim()) {
+        if (mounted) setResolvedUserId(currentUserId.trim());
+        return;
+      }
+
+      try {
+        const directId = await AsyncStorage.getItem("userId");
+        if (directId && directId.trim()) {
+          if (mounted) setResolvedUserId(directId.trim());
+          return;
+        }
+
+        const rawUser = await AsyncStorage.getItem("user");
+        if (rawUser) {
+          const parsed = JSON.parse(rawUser);
+          const idFromObj = parsed?.id || parsed?.userId || parsed?._id;
+          if (idFromObj && mounted) {
+            setResolvedUserId(String(idFromObj));
+            return;
+          }
+        }
+
+        if (mounted) setResolvedUserId(null);
+      } catch {
+        if (mounted) setResolvedUserId(null);
+      }
+    };
+
+    void syncUserId();
+    return () => {
+      mounted = false;
+    };
+  }, [currentUserId, place?.id]);
 
   const animateTo = (toValue: number, callback?: () => void) => {
     currentSnap.current = toValue;
@@ -52,18 +140,90 @@ export default function PlaceDetailSheet({ place, onClose }: Props) {
   };
 
   const handleClose = () => {
+    setReplyTarget(null);
+    setOpenMenuReviewId(null);
     animateTo(SNAP_CLOSED, () => {
       onClose();
     });
   };
 
+  const loadReviews = useCallback(async (targetPlace: PlaceDetail) => {
+    setLoadingReviews(true);
+    try {
+      const res = await fetchPostReviews(targetPlace.id);
+      setReviews(res.reviews);
+      setDisplayCount(res.reviewCount);
+      setDisplayRating(
+        res.reviewCount > 0 ? res.avgRating : targetPlace.rating || 0,
+      );
+    } catch {
+      setReviews([]);
+      setDisplayCount(targetPlace.reviewCount || 0);
+      setDisplayRating(targetPlace.rating || 0);
+    } finally {
+      setLoadingReviews(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (place) {
+      setDisplayRating(place.rating || 0);
+      setDisplayCount(place.reviewCount || 0);
+      setSelectedStars(5);
+      setCommentText("");
+      setComparisonImageUrl(null);
+      setReplyTarget(null);
+      setOpenMenuReviewId(null);
       animateTo(SNAP_HALF);
+      void loadReviews(place);
     } else {
+      setReplyTarget(null);
       animateTo(SNAP_CLOSED);
     }
-  }, [place]);
+  }, [place, loadReviews]);
+
+  const myExistingRatingItem = useMemo(() => {
+    if (!resolvedUserId) return null;
+    return (
+      reviews.find(
+        (r) =>
+          r.userId === resolvedUserId &&
+          typeof r.rating === "number" &&
+          r.rating >= 1 &&
+          r.rating <= 5,
+      ) || null
+    );
+  }, [reviews, resolvedUserId]);
+
+  const hasRatedAlready = Boolean(myExistingRatingItem);
+
+  const threadedGroups = useMemo<ThreadedReviewGroup[]>(() => {
+    const groups: ThreadedReviewGroup[] = [];
+    const rootByUser = new Map<string, ThreadedReviewGroup>();
+    const rootById = new Map<string, ThreadedReviewGroup>();
+
+    for (const item of reviews) {
+      const isReply = Boolean(item.parentId);
+      const targetGroup =
+        (item.parentId ? rootById.get(item.parentId) : undefined) ||
+        (isReply ? rootByUser.get(item.userId) : undefined);
+
+      if (isReply && targetGroup) {
+        targetGroup.replies.push(item);
+      } else if (!isReply && rootByUser.has(item.userId)) {
+        rootByUser.get(item.userId)!.replies.push(item);
+      } else {
+        const group: ThreadedReviewGroup = { root: item, replies: [] };
+        groups.push(group);
+        rootById.set(item.id, group);
+        if (!rootByUser.has(item.userId)) {
+          rootByUser.set(item.userId, group);
+        }
+      }
+    }
+
+    return groups;
+  }, [reviews]);
 
   const panResponder = useRef(
     PanResponder.create({
@@ -90,13 +250,233 @@ export default function PlaceDetailSheet({ place, onClose }: Props) {
     }),
   ).current;
 
+  const handlePickComparisonImage = async () => {
+    if (!isExpanded) {
+      animateTo(SNAP_FULL);
+    }
+
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      Alert.alert(
+        "Thiếu quyền truy cập ảnh",
+        "Vui lòng cấp quyền thư viện ảnh để chọn ảnh.",
+      );
+      return;
+    }
+
+    const pickerResult = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ["images"],
+      allowsEditing: true,
+      aspect: [4, 3],
+      quality: 0.8,
+    });
+
+    if (pickerResult.canceled || !pickerResult.assets?.[0]?.uri) {
+      return;
+    }
+
+    setUploadingImage(true);
+    try {
+      const uploadedUrl = await uploadPostImage(pickerResult.assets[0].uri);
+      setComparisonImageUrl(uploadedUrl);
+    } catch (err: any) {
+      Alert.alert("Lỗi tải ảnh", err?.message || "Không thể tải ảnh lên.");
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
+  const handleSubmitReview = async () => {
+    if (!place) return;
+
+    const isReplying = Boolean(replyTarget);
+    const trimmedComment = commentText.trim();
+
+    if (
+      !hasRatedAlready &&
+      !isReplying &&
+      (selectedStars < 1 || selectedStars > 5)
+    ) {
+      Alert.alert("Chọn số sao", "Vui lòng chọn từ 1 đến 5 sao.");
+      return;
+    }
+
+    if (
+      (hasRatedAlready || isReplying) &&
+      !trimmedComment &&
+      !comparisonImageUrl
+    ) {
+      Alert.alert(
+        "Thiếu nội dung bình luận",
+        "Vui lòng nhập bình luận hoặc chọn ảnh để gửi.",
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await upsertPostReview(place.id, {
+        rating: hasRatedAlready || isReplying ? null : selectedStars,
+        comment: trimmedComment || null,
+        imageUrl: comparisonImageUrl,
+        parentId: replyTarget ? replyTarget.id : null,
+      });
+
+      setCommentText("");
+      setComparisonImageUrl(null);
+      setReplyTarget(null);
+      setOpenMenuReviewId(null);
+
+      await loadReviews(place);
+      onReviewChanged?.();
+    } catch (err: any) {
+      Alert.alert(
+        "Không thể gửi",
+        err?.message || "Vui lòng đăng nhập và thử lại.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDeleteReview = async (reviewId: string) => {
+    if (!place) return;
+    setOpenMenuReviewId(null);
+    setDeletingId(reviewId);
+    try {
+      await deletePostReview(place.id, reviewId);
+      if (replyTarget?.id === reviewId) {
+        setReplyTarget(null);
+      }
+      await loadReviews(place);
+      onReviewChanged?.();
+    } catch (err: any) {
+      Alert.alert(
+        "Lỗi xóa bình luận",
+        err?.message || "Không thể xóa bình luận.",
+      );
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const confirmDeleteReview = (reviewId: string) => {
+    Alert.alert("Xóa bình luận", "Bạn có chắc muốn xóa bình luận này không?", [
+      { text: "Hủy", style: "cancel" },
+      {
+        text: "Xóa",
+        style: "destructive",
+        onPress: () => void handleDeleteReview(reviewId),
+      },
+    ]);
+  };
+
+  const renderSingleReviewCard = (
+    rev: PostReviewItem,
+    isIndentedReply: boolean,
+  ) => {
+    const isMine = Boolean(resolvedUserId && rev.userId === resolvedUserId);
+    const showRatingBadge =
+      typeof rev.rating === "number" && rev.rating >= 1 && rev.rating <= 5;
+    const isMenuOpen = openMenuReviewId === rev.id;
+
+    return (
+      <View
+        key={rev.id}
+        style={[styles.reviewCard, isIndentedReply && styles.replyCardIndented]}
+      >
+        <View style={styles.reviewTop}>
+          <Text style={styles.reviewerName}>
+            {rev.authorName || "Người dùng"}
+          </Text>
+
+          <View style={styles.reviewRightRow}>
+            {showRatingBadge ? (
+              <View style={styles.reviewStarBox}>
+                <Text style={styles.reviewStarText}>{rev.rating}</Text>
+                <Ionicons name="star" size={13} color="#198762" />
+              </View>
+            ) : null}
+
+            {isMine && (
+              <View style={styles.menuAnchor}>
+                <TouchableOpacity
+                  style={styles.moreDotsBtn}
+                  disabled={deletingId === rev.id}
+                  onPress={() =>
+                    setOpenMenuReviewId((prev) =>
+                      prev === rev.id ? null : rev.id,
+                    )
+                  }
+                >
+                  {deletingId === rev.id ? (
+                    <ActivityIndicator size="small" color="#DC2626" />
+                  ) : (
+                    <Ionicons
+                      name="ellipsis-horizontal"
+                      size={18}
+                      color="#4B5563"
+                    />
+                  )}
+                </TouchableOpacity>
+
+                {isMenuOpen && (
+                  <View style={styles.actionPopover}>
+                    <TouchableOpacity
+                      style={styles.popoverDeleteBtn}
+                      onPress={() => confirmDeleteReview(rev.id)}
+                    >
+                      <Ionicons
+                        name="trash-outline"
+                        size={15}
+                        color="#DC2626"
+                      />
+                      <Text style={styles.popoverDeleteText}>
+                        Xóa bình luận
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
+            )}
+          </View>
+        </View>
+
+        {rev.comment ? (
+          <Text style={styles.reviewBody}>{rev.comment}</Text>
+        ) : null}
+
+        {rev.imageUrl ? (
+          <View style={styles.reviewImageWrap}>
+            <Text style={styles.comparisonTag}>Ảnh</Text>
+            <Image source={{ uri: rev.imageUrl }} style={styles.reviewImage} />
+          </View>
+        ) : null}
+
+        <View style={styles.reviewFooterRow}>
+          <TouchableOpacity
+            style={styles.replyActionBtn}
+            activeOpacity={0.75}
+            onPress={() => {
+              if (!isExpanded) animateTo(SNAP_FULL);
+              setReplyTarget(rev);
+              setOpenMenuReviewId(null);
+            }}
+          >
+            <Ionicons name="return-down-forward" size={14} color="#198762" />
+            <Text style={styles.replyActionText}>Trả lời</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  };
+
   if (!place) return null;
 
   return (
     <Animated.View
       style={[styles.sheetContainer, { transform: [{ translateY }] }]}
     >
-      {/* Thanh kéo + Tiêu đề + Nút đóng rõ nét */}
       <View {...panResponder.panHandlers} style={styles.dragArea}>
         <View style={styles.dragHandle} />
 
@@ -129,6 +509,7 @@ export default function PlaceDetailSheet({ place, onClose }: Props) {
       <ScrollView
         scrollEnabled={isExpanded}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.content}
       >
         <Image source={{ uri: place.image }} style={styles.coverImage} />
@@ -137,8 +518,8 @@ export default function PlaceDetailSheet({ place, onClose }: Props) {
 
         <View style={styles.ratingRow}>
           <Ionicons name="star" size={16} color="#198762" />
-          <Text style={styles.ratingScore}>{place.rating.toFixed(1)} / 5</Text>
-          <Text style={styles.reviewCount}>{place.reviewCount} đánh giá</Text>
+          <Text style={styles.ratingScore}>{displayRating.toFixed(1)} / 5</Text>
+          <Text style={styles.reviewCount}>{displayCount} đánh giá</Text>
         </View>
 
         <Text style={styles.addressText}>Địa chỉ: {place.address}</Text>
@@ -150,29 +531,169 @@ export default function PlaceDetailSheet({ place, onClose }: Props) {
             onPress={() => animateTo(SNAP_FULL)}
           >
             <Text style={styles.pullUpText}>
-              Kéo lên để xem món và đánh giá
+              Kéo lên để xem bình luận, ảnh và đánh giá
             </Text>
           </TouchableOpacity>
         )}
 
         <View style={styles.divider} />
-        <Text style={styles.sectionTitle}>Đánh giá và bình luận</Text>
+
+        <Text style={styles.sectionTitle}>
+          {replyTarget
+            ? "Trả lời bình luận"
+            : hasRatedAlready
+              ? "Bình luận nối tiếp"
+              : "Đánh giá của bạn"}
+        </Text>
         <Text style={styles.sectionSub}>
-          {place.reviews.length} đánh giá bên dưới là nội dung minh họa.
+          {replyTarget
+            ? `Đang trả lời ${replyTarget.authorName || "Người dùng"}`
+            : hasRatedAlready
+              ? `Bạn đã đánh giá ${myExistingRatingItem?.rating} sao cho món này.`
+              : "Mỗi tài khoản chỉ đánh giá sao 1 lần (1–5 sao). Bạn có thể gửi thêm bình luận hoặc ảnh."}
         </Text>
 
-        {place.reviews.map((rev) => (
-          <View key={rev.id} style={styles.reviewCard}>
-            <View style={styles.reviewTop}>
-              <Text style={styles.reviewerName}>{rev.user}</Text>
-              <View style={styles.reviewStarBox}>
-                <Text style={styles.reviewStarText}>{rev.rating}</Text>
-                <Ionicons name="star" size={13} color="#198762" />
-              </View>
+        <View style={styles.formCard}>
+          {replyTarget && (
+            <View style={styles.replyingBanner}>
+              <Text style={styles.replyingText} numberOfLines={1}>
+                Đang trả lời {replyTarget.authorName || "Người dùng"}:{" "}
+                {replyTarget.comment || "Ảnh"}
+              </Text>
+              <TouchableOpacity onPress={() => setReplyTarget(null)}>
+                <Ionicons name="close-circle" size={18} color="#198762" />
+              </TouchableOpacity>
             </View>
-            <Text style={styles.reviewBody}>{rev.comment}</Text>
+          )}
+
+          {!hasRatedAlready && !replyTarget && (
+            <View style={styles.starPickerRow}>
+              {[1, 2, 3, 4, 5].map((star) => {
+                const active = star <= selectedStars;
+                return (
+                  <TouchableOpacity
+                    key={star}
+                    style={styles.starBtn}
+                    activeOpacity={0.75}
+                    onPress={() => {
+                      if (!isExpanded) animateTo(SNAP_FULL);
+                      setSelectedStars(star);
+                    }}
+                  >
+                    <Ionicons
+                      name={active ? "star" : "star-outline"}
+                      size={26}
+                      color={active ? "#F59E0B" : "#9CA3AF"}
+                    />
+                  </TouchableOpacity>
+                );
+              })}
+              <Text style={styles.selectedStarLabel}>
+                {selectedStars} / 5 sao
+              </Text>
+            </View>
+          )}
+
+          <TextInput
+            style={styles.commentInput}
+            placeholder={
+              replyTarget
+                ? `Trả lời ${replyTarget.authorName || "bình luận này"}...`
+                : hasRatedAlready
+                  ? "Viết thêm bình luận nối tiếp..."
+                  : "Nhập bình luận về hương vị, giá cả, trải nghiệm..."
+            }
+            placeholderTextColor="#9CA3AF"
+            multiline
+            value={commentText}
+            onFocus={() => {
+              if (!isExpanded) animateTo(SNAP_FULL);
+            }}
+            onChangeText={setCommentText}
+          />
+
+          {comparisonImageUrl ? (
+            <View style={styles.previewBox}>
+              <Image
+                source={{ uri: comparisonImageUrl }}
+                style={styles.comparisonPreview}
+              />
+              <TouchableOpacity
+                style={styles.removeImgBtn}
+                onPress={() => setComparisonImageUrl(null)}
+              >
+                <Ionicons name="trash-outline" size={16} color="#DC2626" />
+                <Text style={styles.removeImgText}>Gỡ ảnh</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+
+          <View style={styles.formActions}>
+            <TouchableOpacity
+              style={styles.attachBtn}
+              activeOpacity={0.8}
+              disabled={uploadingImage || submitting}
+              onPress={handlePickComparisonImage}
+            >
+              {uploadingImage ? (
+                <ActivityIndicator size="small" color="#198762" />
+              ) : (
+                <Ionicons name="image-outline" size={18} color="#198762" />
+              )}
+              <Text style={styles.attachBtnText}>
+                {uploadingImage ? "Đang tải ảnh..." : "Chọn ảnh"}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.submitBtn,
+                (submitting || uploadingImage) && styles.disabledBtn,
+              ]}
+              activeOpacity={0.8}
+              disabled={submitting || uploadingImage}
+              onPress={handleSubmitReview}
+            >
+              {submitting ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Text style={styles.submitBtnText}>
+                  {replyTarget
+                    ? "Gửi trả lời"
+                    : hasRatedAlready
+                      ? "Gửi bình luận"
+                      : "Gửi đánh giá"}
+                </Text>
+              )}
+            </TouchableOpacity>
           </View>
-        ))}
+        </View>
+
+        <View style={styles.divider} />
+
+        <Text style={styles.sectionTitle}>Đánh giá và bình luận</Text>
+        <Text style={styles.sectionSub}>
+          {loadingReviews
+            ? "Đang tải bình luận..."
+            : `${displayCount} lượt đánh giá sao • ${reviews.length} bình luận`}
+        </Text>
+
+        {!loadingReviews && threadedGroups.length === 0 ? (
+          <View style={styles.emptyBox}>
+            <Text style={styles.emptyText}>
+              Chưa có bình luận nào. Hãy là người đầu tiên chia sẻ ảnh!
+            </Text>
+          </View>
+        ) : (
+          threadedGroups.map((group) => (
+            <View key={group.root.id} style={styles.threadContainer}>
+              {renderSingleReviewCard(group.root, false)}
+              {group.replies.map((reply) =>
+                renderSingleReviewCard(reply, true),
+              )}
+            </View>
+          ))
+        )}
       </ScrollView>
     </Animated.View>
   );
@@ -275,7 +796,7 @@ const styles = StyleSheet.create({
   addressText: {
     fontSize: 13,
     color: "#666",
-    marginBottom: 14,
+    marginBottom: 10,
   },
   pullUpHint: {
     backgroundColor: "#E8F5F0",
@@ -303,13 +824,141 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: "#888",
     marginTop: 3,
-    marginBottom: 14,
+    marginBottom: 12,
+  },
+  formCard: {
+    backgroundColor: "#F9FAFB",
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    borderRadius: 16,
+    padding: 14,
+  },
+  replyingBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: "#E6F4EF",
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginBottom: 10,
+    gap: 8,
+  },
+  replyingText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#198762",
+  },
+  starPickerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: 10,
+  },
+  starBtn: {
+    marginRight: 4,
+  },
+  selectedStarLabel: {
+    marginLeft: "auto",
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#198762",
+  },
+  commentInput: {
+    minHeight: 72,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    borderRadius: 12,
+    padding: 10,
+    fontSize: 13,
+    color: "#1A1A1A",
+    textAlignVertical: "top",
+    marginBottom: 10,
+  },
+  previewBox: {
+    marginBottom: 10,
+  },
+  comparisonPreview: {
+    width: "100%",
+    height: 140,
+    borderRadius: 12,
+    backgroundColor: "#EEE",
+  },
+  removeImgBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    alignSelf: "flex-end",
+    marginTop: 6,
+  },
+  removeImgText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#DC2626",
+  },
+  formActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  attachBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: "#E6F4EF",
+    paddingVertical: 11,
+    borderRadius: 12,
+  },
+  attachBtnText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#198762",
+  },
+  submitBtn: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#198762",
+    paddingVertical: 11,
+    borderRadius: 12,
+  },
+  submitBtnText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+  disabledBtn: {
+    opacity: 0.6,
+  },
+  emptyBox: {
+    backgroundColor: "#F4F6F5",
+    borderRadius: 14,
+    padding: 16,
+  },
+  emptyText: {
+    fontSize: 13,
+    color: "#666",
+    textAlign: "center",
+  },
+  threadContainer: {
+    marginBottom: 10,
   },
   reviewCard: {
     backgroundColor: "#F4F6F5",
     borderRadius: 14,
     padding: 14,
-    marginBottom: 12,
+    marginBottom: 8,
+  },
+  replyCardIndented: {
+    marginLeft: 18,
+    backgroundColor: "#EEF3F1",
+    borderLeftWidth: 3,
+    borderLeftColor: "#198762",
+    padding: 12,
   },
   reviewTop: {
     flexDirection: "row",
@@ -322,6 +971,11 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     color: "#1A1A1A",
   },
+  reviewRightRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
   reviewStarBox: {
     flexDirection: "row",
     alignItems: "center",
@@ -332,9 +986,77 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     color: "#198762",
   },
+  menuAnchor: {
+    position: "relative",
+  },
+  moreDotsBtn: {
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+  },
+  actionPopover: {
+    position: "absolute",
+    top: 24,
+    right: 0,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 10,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.12,
+    shadowRadius: 6,
+    elevation: 6,
+    zIndex: 30,
+    minWidth: 126,
+  },
+  popoverDeleteBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingVertical: 4,
+  },
+  popoverDeleteText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#DC2626",
+  },
   reviewBody: {
     fontSize: 13,
     color: "#444",
     lineHeight: 19,
+  },
+  reviewImageWrap: {
+    marginTop: 10,
+  },
+  comparisonTag: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#198762",
+    marginBottom: 5,
+  },
+  reviewImage: {
+    width: "100%",
+    height: 150,
+    borderRadius: 12,
+    backgroundColor: "#E5E7EB",
+  },
+  reviewFooterRow: {
+    flexDirection: "row",
+    justifyContent: "flex-start",
+    marginTop: 8,
+  },
+  replyActionBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingVertical: 2,
+    paddingRight: 8,
+  },
+  replyActionText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#198762",
   },
 });

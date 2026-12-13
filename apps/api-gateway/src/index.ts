@@ -73,11 +73,14 @@ app.use("/api/v1/users", (req, res) =>
 app.use("/api/v1/posts", (req, res) =>
   proxyRequest(req, res, FOOD_SERVICE_URL),
 );
+app.use("/api/v1/notifications", (req, res) =>
+  proxyRequest(req, res, FOOD_SERVICE_URL),
+);
 app.use("/api/v1/media", (req, res) =>
   proxyRequest(req, res, MEDIA_SERVICE_URL),
 );
 
-const PORT = Number(process.env.PORT) || 3001;
+const PORT = Number(process.env.PORT) || 3000;
 app.listen(PORT, () => {
   console.log(`[ApiGateway] running on port ${PORT}`);
 });

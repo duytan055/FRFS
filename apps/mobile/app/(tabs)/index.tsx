@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   StyleSheet,
   View,
@@ -7,13 +7,17 @@ import {
   StatusBar,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons, Feather } from "@expo/vector-icons";
 import FreeFoodMap, { MapPlace } from "../../src/components/map/FreeFoodMap";
 import PlaceDetailSheet, {
   PlaceDetail,
 } from "../../src/components/map/PlaceDetailSheet";
-import { API_BASE_URL, FoodPostItem } from "../../src/services/foodApi";
+import {
+  API_BASE_URL,
+  fetchFoodPostById,
+  FoodPostItem,
+} from "../../src/services/foodApi";
 
 function mapPostToPlace(post: FoodPostItem): MapPlace | null {
   const lat = Number(post.latitude);
@@ -42,6 +46,11 @@ function mapPostToPlace(post: FoodPostItem): MapPlace | null {
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { openPostId, navTs } = useLocalSearchParams<{
+    openPostId?: string;
+    navTs?: string;
+  }>();
+
   const [selectedPlace, setSelectedPlace] = useState<PlaceDetail | null>(null);
   const [places, setPlaces] = useState<MapPlace[]>([]);
   const [focusLocation, setFocusLocation] = useState<{
@@ -49,8 +58,46 @@ export default function HomeScreen() {
     longitude: number;
   } | null>(null);
 
+  const placesRef = useRef<MapPlace[]>([]);
+  placesRef.current = places;
+
   const knownPostIdsRef = useRef<Set<string>>(new Set());
   const isFirstLoadRef = useRef(true);
+  const handledNavKeyRef = useRef<string | null>(null);
+
+  const openPostById = useCallback(async (targetPostId: string) => {
+    const cleanId = String(targetPostId || "").trim();
+    if (!cleanId) return;
+
+    let matched = placesRef.current.find((p) => p.id === cleanId) || null;
+
+    if (!matched) {
+      try {
+        const fetched = await fetchFoodPostById(cleanId);
+        if (fetched) {
+          matched = mapPostToPlace(fetched);
+          if (matched) {
+            const targetPlace = matched;
+            setPlaces((prev) =>
+              prev.some((item) => item.id === targetPlace.id)
+                ? prev
+                : [targetPlace, ...prev],
+            );
+          }
+        }
+      } catch (error) {
+        console.log("[HomeScreen] Không tải được bài đăng theo ID:", error);
+      }
+    }
+
+    if (!matched) return;
+
+    setFocusLocation({
+      latitude: matched.lat,
+      longitude: matched.lng,
+    });
+    setSelectedPlace(matched);
+  }, []);
 
   const loadPosts = useCallback(async () => {
     try {
@@ -89,9 +136,23 @@ export default function HomeScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      loadPosts();
+      void loadPosts();
     }, [loadPosts]),
   );
+
+  useEffect(() => {
+    const cleanPostId = typeof openPostId === "string" ? openPostId.trim() : "";
+    if (!cleanPostId) return;
+
+    const navKey = `${cleanPostId}:${navTs || ""}`;
+    if (handledNavKeyRef.current === navKey) return;
+    handledNavKeyRef.current = navKey;
+
+    void (async () => {
+      await openPostById(cleanPostId);
+      router.setParams({ openPostId: undefined, navTs: undefined });
+    })();
+  }, [openPostId, navTs, openPostById, router]);
 
   return (
     <View style={styles.container}>
@@ -127,6 +188,7 @@ export default function HomeScreen() {
       <PlaceDetailSheet
         place={selectedPlace}
         onClose={() => setSelectedPlace(null)}
+        onReviewChanged={() => void loadPosts()}
       />
     </View>
   );
