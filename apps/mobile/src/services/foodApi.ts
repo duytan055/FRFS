@@ -79,6 +79,84 @@ export interface NotificationsResponse {
   unreadCount: number;
 }
 
+export interface PostReviewItem {
+  id: string;
+  postId: string;
+  userId: string;
+  authorName?: string | null;
+  rating?: number | null;
+  comment?: string | null;
+  imageUrl?: string | null;
+  parentId?: string | null;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface PostReviewsResponse {
+  reviews: PostReviewItem[];
+  reviewCount: number;
+  avgRating: number;
+}
+
+export interface UpsertPostReviewPayload {
+  rating?: number | null;
+  comment?: string | null;
+  imageUrl?: string | null;
+  authorName?: string | null;
+  parentId?: string | null;
+}
+
+export interface RankedFoodPostItem extends FoodPostItem {
+  reviewCount: number;
+  avgRating: number;
+  bayesScore: number;
+}
+
+async function getToken(explicitToken?: string): Promise<string> {
+  if (explicitToken && explicitToken.trim()) {
+    return explicitToken.trim();
+  }
+  const saved = await AsyncStorage.getItem("accessToken");
+  return saved?.trim() || "";
+}
+
+function normalizeFileUri(uri: string): string {
+  const trimmed = uri.trim();
+  if (
+    trimmed.startsWith("file://") ||
+    trimmed.startsWith("content://") ||
+    trimmed.startsWith("ph://") ||
+    trimmed.startsWith("assets-library://")
+  ) {
+    return trimmed;
+  }
+  return `file://${trimmed.replace(/^\/+/, "")}`;
+}
+
+function inferMimeType(fileName: string): {
+  cleanName: string;
+  mimeType: string;
+} {
+  const rawExt = fileName.includes(".")
+    ? fileName.split(".").pop()?.toLowerCase() || ""
+    : "";
+
+  if (rawExt === "png") {
+    return { cleanName: fileName, mimeType: "image/png" };
+  }
+  if (rawExt === "webp") {
+    return { cleanName: fileName, mimeType: "image/webp" };
+  }
+  if (rawExt === "jpg" || rawExt === "jpeg") {
+    return { cleanName: fileName, mimeType: "image/jpeg" };
+  }
+
+  return {
+    cleanName: `${fileName || "food"}.jpg`,
+    mimeType: "image/jpeg",
+  };
+}
+
 export async function fetchNotifications(
   explicitToken?: string,
 ): Promise<NotificationsResponse> {
@@ -140,51 +218,6 @@ export async function markAllNotificationsRead(
       Authorization: `Bearer ${token}`,
     },
   }).catch(() => undefined);
-}
-
-async function getToken(explicitToken?: string): Promise<string> {
-  if (explicitToken && explicitToken.trim()) {
-    return explicitToken.trim();
-  }
-  const saved = await AsyncStorage.getItem("accessToken");
-  return saved?.trim() || "";
-}
-
-function normalizeFileUri(uri: string): string {
-  const trimmed = uri.trim();
-  if (
-    trimmed.startsWith("file://") ||
-    trimmed.startsWith("content://") ||
-    trimmed.startsWith("ph://") ||
-    trimmed.startsWith("assets-library://")
-  ) {
-    return trimmed;
-  }
-  return `file://${trimmed.replace(/^\/+/, "")}`;
-}
-
-function inferMimeType(fileName: string): {
-  cleanName: string;
-  mimeType: string;
-} {
-  const rawExt = fileName.includes(".")
-    ? fileName.split(".").pop()?.toLowerCase() || ""
-    : "";
-
-  if (rawExt === "png") {
-    return { cleanName: fileName, mimeType: "image/png" };
-  }
-  if (rawExt === "webp") {
-    return { cleanName: fileName, mimeType: "image/webp" };
-  }
-  if (rawExt === "jpg" || rawExt === "jpeg") {
-    return { cleanName: fileName, mimeType: "image/jpeg" };
-  }
-
-  return {
-    cleanName: `${fileName || "food"}.jpg`,
-    mimeType: "image/jpeg",
-  };
 }
 
 export async function uploadPostImage(
@@ -305,6 +338,15 @@ export async function fetchMyPosts(
   return (json.data || []) as FoodPostItem[];
 }
 
+export async function fetchAllFoodPosts(): Promise<FoodPostItem[]> {
+  const res = await fetch(`${API_BASE_URL}/posts`);
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json?.success === false) {
+    throw new Error(json?.message || "Không tải được danh sách món ăn.");
+  }
+  return (json.data || []) as FoodPostItem[];
+}
+
 export async function fetchFoodPostById(
   postId: string,
 ): Promise<FoodPostItem | null> {
@@ -314,14 +356,34 @@ export async function fetchFoodPostById(
   const res = await fetch(
     `${API_BASE_URL}/posts/${encodeURIComponent(cleanId)}`,
   );
-  if (res.status === 404) return null;
 
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok || json?.success === false) {
-    throw new Error(json?.message || "Không tải được thông tin bài đăng.");
+  if (res.ok) {
+    const json = await res.json().catch(() => ({}));
+    const directItem =
+      json?.data && typeof json.data === "object"
+        ? json.data
+        : json && typeof json === "object" && "id" in json
+          ? json
+          : null;
+    if (directItem) {
+      return directItem as FoodPostItem;
+    }
   }
 
-  return (json.data || null) as FoodPostItem | null;
+  if (res.status !== 404 && !res.ok) {
+    const errJson = await res.json().catch(() => ({}));
+    throw new Error(errJson?.message || "Không tải được thông tin bài đăng.");
+  }
+
+  const allPosts = await fetchAllFoodPosts().catch(() => []);
+  return (
+    allPosts.find((item) => {
+      const candidateId = String(
+        item?.id || (item as { _id?: string })?._id || "",
+      ).trim();
+      return candidateId === cleanId;
+    }) || null
+  );
 }
 
 export async function deleteFoodPost(
@@ -355,39 +417,6 @@ export async function deleteFoodPost(
   if (!res.ok || json?.success === false) {
     throw new Error(json?.message || "Xóa bài đăng thất bại");
   }
-}
-
-export interface PostReviewItem {
-  id: string;
-  postId: string;
-  userId: string;
-  authorName?: string | null;
-  rating?: number | null;
-  comment?: string | null;
-  imageUrl?: string | null;
-  parentId?: string | null;
-  createdAt: string;
-  updatedAt?: string;
-}
-
-export interface PostReviewsResponse {
-  reviews: PostReviewItem[];
-  reviewCount: number;
-  avgRating: number;
-}
-
-export interface UpsertPostReviewPayload {
-  rating?: number | null;
-  comment?: string | null;
-  imageUrl?: string | null;
-  authorName?: string | null;
-  parentId?: string | null;
-}
-
-export interface RankedFoodPostItem extends FoodPostItem {
-  reviewCount: number;
-  avgRating: number;
-  bayesScore: number;
 }
 
 export async function fetchPostReviews(

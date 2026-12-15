@@ -1,10 +1,16 @@
 import { Router, Response } from "express";
 import { prisma } from "../config/db";
 import { AuthRequest, verifyToken } from "../middlewares/auth.middleware";
+import {
+  cleanupExpiredNotifications,
+  getCachedUnreadCount,
+  getThirtyDaysCutoffDate,
+  invalidateUnreadCountCache,
+  setCachedUnreadCount,
+} from "../utils/notificationRetention";
 
 const router = Router();
 
-// Lấy danh sách thông báo của tài khoản hiện tại
 router.get(
   "/",
   verifyToken,
@@ -18,22 +24,40 @@ router.get(
         return;
       }
 
-      const [items, unreadCount] = await Promise.all([
+      await cleanupExpiredNotifications();
+
+      const cutoffDate = getThirtyDaysCutoffDate();
+      const cachedUnread = await getCachedUnreadCount(userId);
+
+      const [items, dbUnreadCount] = await Promise.all([
         prisma.notification.findMany({
-          where: { recipientUserId: userId },
+          where: {
+            recipientUserId: userId,
+            createdAt: { gte: cutoffDate },
+          },
           orderBy: { createdAt: "desc" },
           take: 100,
         }),
-        prisma.notification.count({
-          where: { recipientUserId: userId, isRead: false },
-        }),
+        cachedUnread !== null
+          ? Promise.resolve(cachedUnread)
+          : prisma.notification.count({
+              where: {
+                recipientUserId: userId,
+                isRead: false,
+                createdAt: { gte: cutoffDate },
+              },
+            }),
       ]);
+
+      if (cachedUnread === null) {
+        await setCachedUnreadCount(userId, dbUnreadCount);
+      }
 
       res.json({
         success: true,
         data: {
           notifications: items,
-          unreadCount,
+          unreadCount: dbUnreadCount,
         },
       });
     } catch (error) {
@@ -45,7 +69,6 @@ router.get(
   },
 );
 
-// Đánh dấu 1 thông báo là đã đọc
 router.patch(
   "/:id/read",
   verifyToken,
@@ -82,6 +105,8 @@ router.patch(
         data: { isRead: true },
       });
 
+      await invalidateUnreadCountCache(userId);
+
       res.json({ success: true, data: updated });
     } catch (error) {
       console.error("[FoodService] PATCH /notifications/:id/read:", error);
@@ -92,7 +117,6 @@ router.patch(
   },
 );
 
-// Đánh dấu tất cả thông báo của tài khoản hiện tại là đã đọc
 router.patch(
   "/read-all",
   verifyToken,
@@ -110,6 +134,8 @@ router.patch(
         where: { recipientUserId: userId, isRead: false },
         data: { isRead: true },
       });
+
+      await invalidateUnreadCountCache(userId);
 
       res.json({
         success: true,

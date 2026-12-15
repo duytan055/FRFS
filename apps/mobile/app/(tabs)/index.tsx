@@ -1,15 +1,27 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   StyleSheet,
   View,
   Text,
   TouchableOpacity,
   StatusBar,
+  DeviceEventEmitter,
+  Modal,
+  Pressable,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons, Feather } from "@expo/vector-icons";
-import FreeFoodMap, { MapPlace } from "../../src/components/map/FreeFoodMap";
+import FreeFoodMap, {
+  MapFocusLocation,
+  MapPlace,
+} from "../../src/components/map/FreeFoodMap";
 import PlaceDetailSheet, {
   PlaceDetail,
 } from "../../src/components/map/PlaceDetailSheet";
@@ -18,6 +30,35 @@ import {
   fetchFoodPostById,
   FoodPostItem,
 } from "../../src/services/foodApi";
+
+export const HOME_TAB_RELOAD_EVENT = "HOME_TAB_RELOAD_EVENT";
+
+const FILTER_CATEGORIES = [
+  "Tất cả",
+  "Hải sản",
+  "Món nước",
+  "Ăn vặt",
+  "Đặc sản",
+  "Đồ uống",
+] as const;
+
+const MIN_RATING_OPTIONS = [
+  { label: "Tất cả", value: 0 },
+  { label: "3.0★+", value: 3 },
+  { label: "4.0★+", value: 4 },
+  { label: "4.5★+", value: 4.5 },
+] as const;
+
+function normalizeVietnamese(input?: string | null): string {
+  return String(input || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 function mapPostToPlace(post: FoodPostItem): MapPlace | null {
   const lat = Number(post.latitude);
@@ -46,17 +87,30 @@ function mapPostToPlace(post: FoodPostItem): MapPlace | null {
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { openPostId, navTs } = useLocalSearchParams<{
+  const { openPostId, searchQuery, navTs } = useLocalSearchParams<{
     openPostId?: string;
+    searchQuery?: string;
     navTs?: string;
   }>();
 
   const [selectedPlace, setSelectedPlace] = useState<PlaceDetail | null>(null);
   const [places, setPlaces] = useState<MapPlace[]>([]);
-  const [focusLocation, setFocusLocation] = useState<{
-    latitude: number;
-    longitude: number;
-  } | null>(null);
+  const [focusLocation, setFocusLocation] = useState<MapFocusLocation | null>(
+    null,
+  );
+  const [highlightedPlaceId, setHighlightedPlaceId] = useState<string | null>(
+    null,
+  );
+  const [activeSearchLabel, setActiveSearchLabel] = useState<string>("");
+
+  // State bộ lọc đang áp dụng
+  const [selectedCategory, setSelectedCategory] = useState<string>("Tất cả");
+  const [minRating, setMinRating] = useState<number>(0);
+
+  // State tạm trong modal lọc
+  const [filterModalVisible, setFilterModalVisible] = useState<boolean>(false);
+  const [draftCategory, setDraftCategory] = useState<string>("Tất cả");
+  const [draftMinRating, setDraftMinRating] = useState<number>(0);
 
   const placesRef = useRef<MapPlace[]>([]);
   placesRef.current = places;
@@ -64,6 +118,57 @@ export default function HomeScreen() {
   const knownPostIdsRef = useRef<Set<string>>(new Set());
   const isFirstLoadRef = useRef(true);
   const handledNavKeyRef = useRef<string | null>(null);
+
+  const hasActiveFilter = selectedCategory !== "Tất cả" || minRating > 0;
+
+  const filteredPlaces = useMemo(() => {
+    return places.filter((item) => {
+      const catNorm = normalizeVietnamese(item.category);
+      const selectedCatNorm = normalizeVietnamese(selectedCategory);
+      const matchCat =
+        selectedCategory === "Tất cả" ||
+        catNorm === selectedCatNorm ||
+        catNorm.includes(selectedCatNorm);
+
+      const ratingVal = Number(item.rating ?? 0);
+      const matchRating = ratingVal >= minRating;
+
+      return matchCat && matchRating;
+    });
+  }, [places, selectedCategory, minRating]);
+
+  const openFilterModal = () => {
+    setDraftCategory(selectedCategory);
+    setDraftMinRating(minRating);
+    setFilterModalVisible(true);
+  };
+
+  const applyFilter = () => {
+    setSelectedCategory(draftCategory);
+    setMinRating(draftMinRating);
+    setFilterModalVisible(false);
+  };
+
+  const resetFilter = () => {
+    setDraftCategory("Tất cả");
+    setDraftMinRating(0);
+    setSelectedCategory("Tất cả");
+    setMinRating(0);
+    setFilterModalVisible(false);
+  };
+
+  const triggerHighlightForPlace = useCallback(
+    (place: MapPlace, label: string) => {
+      setHighlightedPlaceId(place.id);
+      setActiveSearchLabel(label);
+      setFocusLocation({
+        latitude: place.lat,
+        longitude: place.lng,
+        ts: Date.now(),
+      });
+    },
+    [],
+  );
 
   const openPostById = useCallback(async (targetPostId: string) => {
     const cleanId = String(targetPostId || "").trim();
@@ -95,16 +200,57 @@ export default function HomeScreen() {
     setFocusLocation({
       latitude: matched.lat,
       longitude: matched.lng,
+      ts: Date.now(),
     });
     setSelectedPlace(matched);
   }, []);
 
-  const loadPosts = useCallback(async () => {
+  const highlightBySearchQuery = useCallback(
+    (rawQuery: string, sourcePlaces?: MapPlace[]) => {
+      const trimmed = rawQuery.trim();
+      const qNorm = normalizeVietnamese(trimmed);
+      if (!qNorm) return;
+
+      const tokens = qNorm.split(" ").filter(Boolean);
+      const candidates = sourcePlaces ?? placesRef.current;
+
+      const matchedInName = candidates.find((p) => {
+        const nameNorm = normalizeVietnamese(p.name);
+        return (
+          nameNorm.includes(qNorm) ||
+          tokens.every((token) => nameNorm.includes(token))
+        );
+      });
+
+      const matched =
+        matchedInName ||
+        candidates.find((p) => {
+          const fullNorm = normalizeVietnamese(
+            `${p.name} ${p.category || ""} ${p.address || ""}`,
+          );
+          return (
+            fullNorm.includes(qNorm) ||
+            tokens.every((token) => fullNorm.includes(token))
+          );
+        }) ||
+        null;
+
+      if (matched) {
+        triggerHighlightForPlace(matched, `${matched.name} (${trimmed})`);
+      } else {
+        setHighlightedPlaceId(null);
+        setActiveSearchLabel(`Tìm kiếm: "${trimmed}"`);
+      }
+    },
+    [triggerHighlightForPlace],
+  );
+
+  const loadPosts = useCallback(async (): Promise<MapPlace[]> => {
     try {
       const res = await fetch(`${API_BASE_URL}/posts`);
       const json = await res.json();
       if (!res.ok || !json?.success || !Array.isArray(json.data)) {
-        return;
+        return placesRef.current;
       }
 
       const rawPosts = json.data as FoodPostItem[];
@@ -117,7 +263,7 @@ export default function HomeScreen() {
       if (isFirstLoadRef.current) {
         isFirstLoadRef.current = false;
         knownPostIdsRef.current = new Set(mapped.map((p) => p.id));
-        return;
+        return mapped;
       }
 
       const newlyAdded = mapped.find((p) => !knownPostIdsRef.current.has(p.id));
@@ -127,12 +273,35 @@ export default function HomeScreen() {
         setFocusLocation({
           latitude: newlyAdded.lat,
           longitude: newlyAdded.lng,
+          ts: Date.now(),
         });
       }
+
+      return mapped;
     } catch (error) {
       console.log("[HomeScreen] Không tải được danh sách bài đăng:", error);
+      return placesRef.current;
     }
   }, []);
+
+  const clearHighlightAndReload = useCallback(() => {
+    setHighlightedPlaceId(null);
+    setActiveSearchLabel("");
+    setSelectedPlace(null);
+    setSelectedCategory("Tất cả");
+    setMinRating(0);
+    void loadPosts();
+  }, [loadPosts]);
+
+  useEffect(() => {
+    const subscription = DeviceEventEmitter.addListener(
+      HOME_TAB_RELOAD_EVENT,
+      clearHighlightAndReload,
+    );
+    return () => {
+      subscription.remove();
+    };
+  }, [clearHighlightAndReload]);
 
   useFocusEffect(
     useCallback(() => {
@@ -142,25 +311,47 @@ export default function HomeScreen() {
 
   useEffect(() => {
     const cleanPostId = typeof openPostId === "string" ? openPostId.trim() : "";
-    if (!cleanPostId) return;
+    const cleanQuery =
+      typeof searchQuery === "string" ? searchQuery.trim() : "";
 
-    const navKey = `${cleanPostId}:${navTs || ""}`;
+    if (!cleanPostId && !cleanQuery) return;
+
+    const navKey = `${cleanPostId}:${cleanQuery}:${navTs || ""}`;
     if (handledNavKeyRef.current === navKey) return;
     handledNavKeyRef.current = navKey;
 
     void (async () => {
-      await openPostById(cleanPostId);
-      router.setParams({ openPostId: undefined, navTs: undefined });
+      if (cleanPostId) {
+        await openPostById(cleanPostId);
+      }
+      if (cleanQuery) {
+        const latestPlaces = await loadPosts();
+        highlightBySearchQuery(cleanQuery, latestPlaces);
+      }
+      router.setParams({
+        openPostId: undefined,
+        searchQuery: undefined,
+        navTs: undefined,
+      });
     })();
-  }, [openPostId, navTs, openPostById, router]);
+  }, [
+    openPostId,
+    searchQuery,
+    navTs,
+    openPostById,
+    loadPosts,
+    highlightBySearchQuery,
+    router,
+  ]);
 
   return (
     <View style={styles.container}>
       <StatusBar barStyle="dark-content" />
 
       <FreeFoodMap
-        places={places}
+        places={filteredPlaces}
         focusLocation={focusLocation}
+        highlightedPlaceId={highlightedPlaceId}
         onSelectPlace={(place) => {
           setSelectedPlace(place);
         }}
@@ -168,11 +359,15 @@ export default function HomeScreen() {
 
       <View style={[styles.topOverlay, { top: insets.top + 12 }]}>
         <TouchableOpacity
-          style={styles.filterButton}
+          style={[
+            styles.filterButton,
+            hasActiveFilter && styles.filterButtonActive,
+          ]}
           activeOpacity={0.8}
-          onPress={() => console.log("Mở bộ lọc món ăn")}
+          onPress={openFilterModal}
         >
           <Feather name="filter" size={20} color="#FFFFFF" />
+          {hasActiveFilter && <View style={styles.filterDot} />}
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -180,7 +375,12 @@ export default function HomeScreen() {
           activeOpacity={0.9}
           onPress={() => router.push("/search")}
         >
-          <Text style={styles.searchPlaceholder}>Tìm kiếm món ăn....</Text>
+          <Text style={styles.searchPlaceholder} numberOfLines={1}>
+            {activeSearchLabel ||
+              (hasActiveFilter
+                ? `Đang lọc: ${selectedCategory}${minRating > 0 ? ` · ${minRating}★+` : ""}`
+                : "Tìm kiếm món ăn....")}
+          </Text>
           <Ionicons name="search" size={22} color="#FFFFFF" />
         </TouchableOpacity>
       </View>
@@ -190,6 +390,89 @@ export default function HomeScreen() {
         onClose={() => setSelectedPlace(null)}
         onReviewChanged={() => void loadPosts()}
       />
+
+      {/* Modal lọc món ăn trên bản đồ */}
+      <Modal
+        visible={filterModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setFilterModalVisible(false)}
+      >
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={() => setFilterModalVisible(false)}
+        >
+          <Pressable style={styles.modalCard} onPress={() => undefined}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Lọc món ăn trên bản đồ</Text>
+              <TouchableOpacity onPress={() => setFilterModalVisible(false)}>
+                <Ionicons name="close" size={22} color="#1A1A1A" />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.modalLabel}>Danh mục</Text>
+            <View style={styles.optionWrap}>
+              {FILTER_CATEGORIES.map((cat) => {
+                const active = draftCategory === cat;
+                return (
+                  <TouchableOpacity
+                    key={cat}
+                    style={[
+                      styles.optionChip,
+                      active && styles.optionChipActive,
+                    ]}
+                    onPress={() => setDraftCategory(cat)}
+                  >
+                    <Text
+                      style={[
+                        styles.optionChipText,
+                        active && styles.optionChipTextActive,
+                      ]}
+                    >
+                      {cat}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <Text style={styles.modalLabel}>Điểm đánh giá tối thiểu</Text>
+            <View style={styles.optionWrap}>
+              {MIN_RATING_OPTIONS.map((opt) => {
+                const active = draftMinRating === opt.value;
+                return (
+                  <TouchableOpacity
+                    key={opt.label}
+                    style={[
+                      styles.optionChip,
+                      active && styles.optionChipActive,
+                    ]}
+                    onPress={() => setDraftMinRating(opt.value)}
+                  >
+                    <Text
+                      style={[
+                        styles.optionChipText,
+                        active && styles.optionChipTextActive,
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <View style={styles.modalFooter}>
+              <TouchableOpacity style={styles.resetBtn} onPress={resetFilter}>
+                <Text style={styles.resetBtnText}>Đặt lại</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.applyBtn} onPress={applyFilter}>
+                <Text style={styles.applyBtnText}>Áp dụng</Text>
+              </TouchableOpacity>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -221,6 +504,18 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
     elevation: 6,
   },
+  filterButtonActive: {
+    backgroundColor: "#198762",
+  },
+  filterDot: {
+    position: "absolute",
+    top: 8,
+    right: 9,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: "#FFD233",
+  },
   searchBar: {
     flex: 1,
     height: 46,
@@ -240,5 +535,87 @@ const styles = StyleSheet.create({
     color: "#B0B0B0",
     fontSize: 15,
     marginRight: 8,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.45)",
+    justifyContent: "center",
+    paddingHorizontal: 20,
+  },
+  modalCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 20,
+    padding: 18,
+  },
+  modalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 12,
+  },
+  modalTitle: {
+    fontSize: 17,
+    fontWeight: "800",
+    color: "#1A1A1A",
+  },
+  modalLabel: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#374151",
+    marginTop: 8,
+    marginBottom: 8,
+  },
+  optionWrap: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  optionChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 16,
+    backgroundColor: "#F3F4F6",
+  },
+  optionChipActive: {
+    backgroundColor: "#E2F3EC",
+    borderWidth: 1,
+    borderColor: "#198762",
+  },
+  optionChipText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#374151",
+  },
+  optionChipTextActive: {
+    color: "#198762",
+    fontWeight: "700",
+  },
+  modalFooter: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    gap: 10,
+    marginTop: 18,
+  },
+  resetBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 14,
+    backgroundColor: "#F3F4F6",
+  },
+  resetBtnText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#4B5563",
+  },
+  applyBtn: {
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 14,
+    backgroundColor: "#198762",
+  },
+  applyBtnText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#FFFFFF",
   },
 });

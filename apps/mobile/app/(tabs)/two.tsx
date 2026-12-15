@@ -11,6 +11,7 @@ import {
   RefreshControl,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import {
   fetchRankedFoodPosts,
@@ -19,11 +20,22 @@ import {
 
 const FILTER_TABS = ["Tất cả", "Món khô", "Món nước", "Ăn vặt"];
 
+type RankedPostWithAliases = RankedFoodPostItem & {
+  _id?: string;
+  postId?: string;
+};
+
+function getPostId(item: RankedFoodPostItem): string {
+  const raw = item as RankedPostWithAliases;
+  return String(raw?.id || raw?._id || raw?.postId || "").trim();
+}
+
 interface Props {
   onSelectPost?: (post: RankedFoodPostItem) => void;
 }
 
 export default function FavoritesScreen({ onSelectPost }: Props) {
+  const router = useRouter();
   const [selectedTab, setSelectedTab] = useState("Tất cả");
   const [search, setSearch] = useState("");
   const [rankedList, setRankedList] = useState<RankedFoodPostItem[]>([]);
@@ -41,7 +53,7 @@ export default function FavoritesScreen({ onSelectPost }: Props) {
 
     try {
       const data = await fetchRankedFoodPosts();
-      setRankedList(data);
+      setRankedList(Array.isArray(data) ? data : []);
     } catch (err: any) {
       setErrorMsg(
         err?.message || "Không tải được bảng xếp hạng món ăn nổi bật.",
@@ -55,6 +67,24 @@ export default function FavoritesScreen({ onSelectPost }: Props) {
   useEffect(() => {
     void loadRankings(false);
   }, [loadRankings]);
+
+  const handlePressItem = useCallback(
+    (item: RankedFoodPostItem) => {
+      if (onSelectPost) {
+        onSelectPost(item);
+        return;
+      }
+
+      const postId = getPostId(item);
+      if (!postId) return;
+
+      router.push({
+        pathname: "/food-detail",
+        params: { id: postId },
+      });
+    },
+    [onSelectPost, router],
+  );
 
   const filtered = rankedList.filter((item) => {
     const itemCat = (item.category || "").toLowerCase();
@@ -92,6 +122,14 @@ export default function FavoritesScreen({ onSelectPost }: Props) {
           value={search}
           onChangeText={setSearch}
         />
+        {search.length > 0 && (
+          <TouchableOpacity
+            onPress={() => setSearch("")}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          >
+            <Ionicons name="close-circle" size={18} color="#B0B0B0" />
+          </TouchableOpacity>
+        )}
       </View>
 
       {/* Bộ lọc chip */}
@@ -136,7 +174,9 @@ export default function FavoritesScreen({ onSelectPost }: Props) {
       ) : (
         <FlatList
           data={filtered}
-          keyExtractor={(item) => item.id}
+          keyExtractor={(item, index) =>
+            getPostId(item) || `${item.name}-${index}`
+          }
           contentContainerStyle={{ paddingBottom: 110 }}
           showsVerticalScrollIndicator={false}
           refreshControl={
@@ -153,39 +193,46 @@ export default function FavoritesScreen({ onSelectPost }: Props) {
               </Text>
             </View>
           }
-          renderItem={({ item, index }) => (
-            <TouchableOpacity
-              style={styles.card}
-              activeOpacity={0.85}
-              onPress={() => onSelectPost?.(item)}
-            >
-              <View style={styles.rankBadge}>
-                <Text style={styles.rankText}>#{index + 1}</Text>
-              </View>
+          renderItem={({ item, index }) => {
+            const avg = Number(item.avgRating ?? item.rating ?? 0);
+            const bayes = Number(item.bayesScore ?? 0);
+            const reviews = Number(item.reviewCount ?? 0);
 
-              <Image source={{ uri: item.imageUrl }} style={styles.cardImg} />
-
-              <View style={styles.cardInfo}>
-                <Text style={styles.cardTitle} numberOfLines={1}>
-                  {item.name}
-                </Text>
-                <Text style={styles.cardCat}>
-                  {item.category || "Món ăn"} • {item.reviewCount} đánh giá
-                </Text>
-                <View style={styles.metricRow}>
-                  <Ionicons name="star" size={14} color="#F59E0B" />
-                  <Text style={styles.avgText}>
-                    {item.avgRating.toFixed(1)}
-                  </Text>
-                  <Text style={styles.bayesText}>
-                    {item.bayesScore.toFixed(2)}
-                  </Text>
+            return (
+              <TouchableOpacity
+                style={styles.card}
+                activeOpacity={0.85}
+                onPress={() => handlePressItem(item)}
+              >
+                <View style={styles.rankBadge}>
+                  <Text style={styles.rankText}>#{index + 1}</Text>
                 </View>
-              </View>
 
-              <Ionicons name="chevron-forward" size={20} color="#9CA3AF" />
-            </TouchableOpacity>
-          )}
+                {!!item.imageUrl && (
+                  <Image
+                    source={{ uri: item.imageUrl }}
+                    style={styles.cardImg}
+                  />
+                )}
+
+                <View style={styles.cardInfo}>
+                  <Text style={styles.cardTitle} numberOfLines={1}>
+                    {item.name}
+                  </Text>
+                  <Text style={styles.cardCat}>
+                    {item.category || "Món ăn"} • {reviews} đánh giá
+                  </Text>
+                  <View style={styles.metricRow}>
+                    <Ionicons name="star" size={14} color="#F59E0B" />
+                    <Text style={styles.avgText}>{avg.toFixed(1)}</Text>
+                    <Text style={styles.bayesText}>{bayes.toFixed(2)}</Text>
+                  </View>
+                </View>
+
+                <Ionicons name="chevron-forward" size={20} color="#9CA3AF" />
+              </TouchableOpacity>
+            );
+          }}
         />
       )}
     </SafeAreaView>
@@ -229,7 +276,6 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   countText: { fontSize: 14, fontWeight: "700", color: "#1A1A1A" },
-  sortText: { fontSize: 12, fontWeight: "600", color: "#198762" },
   card: {
     flexDirection: "row",
     alignItems: "center",

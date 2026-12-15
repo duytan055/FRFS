@@ -1,7 +1,14 @@
 import React from "react";
-import { View, TouchableOpacity, StyleSheet } from "react-native";
+import {
+  View,
+  TouchableOpacity,
+  StyleSheet,
+  DeviceEventEmitter,
+} from "react-native";
 import { Tabs, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
+
+export const HOME_TAB_RELOAD_EVENT = "HOME_TAB_RELOAD_EVENT";
 
 function CustomFRFSTabBar({ state }: any) {
   const router = useRouter();
@@ -38,6 +45,9 @@ function CustomFRFSTabBar({ state }: any) {
     const isFocused = activeRouteName === item.routeName;
 
     const onPress = () => {
+      if (item.routeName === "index") {
+        DeviceEventEmitter.emit(HOME_TAB_RELOAD_EVENT);
+      }
       router.navigate(item.path as any);
     };
 
