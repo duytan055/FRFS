@@ -10,77 +10,67 @@ export interface MapPlace extends PlaceDetail {
   userId?: string;
 }
 
+export interface MapFocusLocation {
+  latitude: number;
+  longitude: number;
+  ts?: number;
+}
+
 interface FreeFoodMapProps {
   places?: MapPlace[];
-  focusLocation?: { latitude: number; longitude: number } | null;
+  focusLocation?: MapFocusLocation | null;
+  highlightedPlaceId?: string | null;
   onSelectPlace?: (place: MapPlace) => void;
 }
 
-const SAMPLE_RESTAURANTS: MapPlace[] = [
-  {
-    id: "1",
-    name: "Bánh xèo tôm nhảy",
-    category: "Món khô",
-    likes: "1.2k",
-    rating: 4.8,
-    reviewCount: 2,
-    address: "14 Diên Hồng, Quy Nhơn",
-    image: "https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?w=600",
-    lat: 13.7765,
-    lng: 109.2236,
-    reviews: [],
-  },
-  {
-    id: "2",
-    name: "Bún chả cá",
-    category: "Món nước",
-    likes: "750",
-    rating: 4.7,
-    reviewCount: 2,
-    address: "261 Tăng Bạt Hổ, Quy Nhơn",
-    image: "https://images.unsplash.com/photo-1582878826629-29b7ad1cdc43?w=600",
-    lat: 13.7812,
-    lng: 109.2189,
-    reviews: [],
-  },
-  {
-    id: "3",
-    name: "Hải sản ông A",
-    category: "Hải sản",
-    likes: "980",
-    rating: 4.9,
-    reviewCount: 2,
-    address: "Đường Xuân Diệu, Quy Nhơn",
-    image: "https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=600",
-    lat: 13.7698,
-    lng: 109.2281,
-    reviews: [],
-  },
-];
-
 function FoodPhotoMarker({
   place,
+  isHighlighted,
   onPress,
 }: {
   place: MapPlace;
+  isHighlighted: boolean;
   onPress: () => void;
 }) {
   const [tracksViewChanges, setTracksViewChanges] = useState(true);
+
+  useEffect(() => {
+    setTracksViewChanges(true);
+    const timer = setTimeout(() => {
+      setTracksViewChanges(false);
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [isHighlighted, place.image]);
 
   return (
     <Marker
       coordinate={{ latitude: place.lat, longitude: place.lng }}
       onPress={onPress}
-      tracksViewChanges={tracksViewChanges}
+      tracksViewChanges={isHighlighted || tracksViewChanges}
       anchor={{ x: 0.5, y: 0.5 }}
+      zIndex={isHighlighted ? 50 : 1}
     >
-      <View style={styles.markerRing}>
-        <Image
-          source={{ uri: place.image }}
-          style={styles.markerAvatar}
-          resizeMode="cover"
-          onLoadEnd={() => setTracksViewChanges(false)}
-        />
+      <View
+        style={[
+          styles.markerRing,
+          isHighlighted && styles.markerRingHighlighted,
+        ]}
+      >
+        {!!place.image && (
+          <Image
+            source={{ uri: place.image }}
+            style={[
+              styles.markerAvatar,
+              isHighlighted && styles.markerAvatarHighlighted,
+            ]}
+            resizeMode="cover"
+            onLoadEnd={() => {
+              if (!isHighlighted) {
+                setTracksViewChanges(false);
+              }
+            }}
+          />
+        )}
       </View>
     </Marker>
   );
@@ -89,6 +79,7 @@ function FoodPhotoMarker({
 export default function FreeFoodMap({
   places,
   focusLocation,
+  highlightedPlaceId,
   onSelectPlace,
 }: FreeFoodMapProps) {
   const mapRef = useRef<MapView | null>(null);
@@ -137,19 +128,25 @@ export default function FreeFoodMap({
   }, []);
 
   useEffect(() => {
-    if (!loading && userLocation && focusLocation && mapRef.current) {
+    if (
+      !loading &&
+      focusLocation &&
+      Number.isFinite(focusLocation.latitude) &&
+      Number.isFinite(focusLocation.longitude) &&
+      mapRef.current
+    ) {
       const targetRegion: Region = {
         latitude: focusLocation.latitude,
         longitude: focusLocation.longitude,
-        latitudeDelta: 0.01,
-        longitudeDelta: 0.01,
+        latitudeDelta: 0.008,
+        longitudeDelta: 0.008,
       };
       const timer = setTimeout(() => {
         mapRef.current?.animateToRegion(targetRegion, 700);
       }, 150);
       return () => clearTimeout(timer);
     }
-  }, [focusLocation, loading, userLocation]);
+  }, [focusLocation, loading]);
 
   if (loading || !userLocation) {
     return (
@@ -177,6 +174,7 @@ export default function FreeFoodMap({
           <FoodPhotoMarker
             key={place.id}
             place={place}
+            isHighlighted={highlightedPlaceId === place.id}
             onPress={() => onSelectPlace && onSelectPlace(place)}
           />
         ))}
@@ -203,9 +201,26 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.25,
     shadowRadius: 3.5,
   },
+  markerRingHighlighted: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    padding: 4,
+    backgroundColor: "#FFFBEB",
+    borderWidth: 3.5,
+    borderColor: "#F59E0B",
+    elevation: 10,
+    shadowColor: "#F59E0B",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.45,
+    shadowRadius: 6,
+  },
   markerAvatar: {
     width: "100%",
     height: "100%",
     borderRadius: 23,
+  },
+  markerAvatarHighlighted: {
+    borderRadius: 30,
   },
 });

@@ -19,7 +19,14 @@ import { getAddressFromCoords } from "../src/services/mapServices";
 import { uploadPostImage, createFoodPost } from "../src/services/foodApi";
 import { consumePickedLocationDraft } from "../src/services/locationDraft";
 
-const CATEGORIES = ["Món khô", "Món nước", "Hải sản", "Ăn vặt"];
+const CATEGORIES = [
+  "Món khô",
+  "Món nước",
+  "Hải sản",
+  "Ăn vặt",
+  "Đặc sản",
+  "Đồ uống",
+] as const;
 
 type PriceValidationResult =
   | { ok: true; value: number | undefined }
@@ -53,7 +60,7 @@ function validatePriceInput(rawPrice: string): PriceValidationResult {
 export default function UploadPostModal() {
   const router = useRouter();
   const [name, setName] = useState("");
-  const [category, setCategory] = useState("Món khô");
+  const [category, setCategory] = useState<string>("Món khô");
   const [review, setReview] = useState("");
   const [address, setAddress] = useState("");
   const [coords, setCoords] = useState<{ lat: number; lng: number }>({
@@ -196,6 +203,7 @@ export default function UploadPostModal() {
       <ScrollView
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
         <View style={styles.header}>
           <TouchableOpacity onPress={() => router.back()} disabled={submitting}>
@@ -229,12 +237,19 @@ export default function UploadPostModal() {
         />
 
         <Text style={styles.label}>Phân loại</Text>
-        <View style={styles.catRow}>
+        <ScrollView
+          horizontal
+          nestedScrollEnabled
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.catScrollContent}
+          style={styles.catScroll}
+        >
           {CATEGORIES.map((cat) => {
             const active = category === cat;
             return (
               <TouchableOpacity
                 key={cat}
+                activeOpacity={0.82}
                 onPress={() => setCategory(cat)}
                 style={[styles.catPill, active && styles.catPillActive]}
               >
@@ -244,7 +259,7 @@ export default function UploadPostModal() {
               </TouchableOpacity>
             );
           })}
-        </View>
+        </ScrollView>
 
         <Text style={styles.label}>Nhập mô tả/đánh giá</Text>
         <TextInput
@@ -391,20 +406,24 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     paddingHorizontal: 4,
   },
-  catRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
+  catScroll: {
     marginBottom: 10,
+  },
+  catScrollContent: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingRight: 16,
   },
   catPill: {
     backgroundColor: "#E6F4EF",
     paddingHorizontal: 14,
     paddingVertical: 9,
-    borderRadius: 12,
+    borderRadius: 14,
   },
   catPillActive: { backgroundColor: "#198762" },
   catText: { fontSize: 12, fontWeight: "600", color: "#333" },
-  catTextActive: { color: "#FFFFFF" },
+  catTextActive: { color: "#FFFFFF", fontWeight: "700" },
   addressRow: {
     flexDirection: "row",
     alignItems: "center",

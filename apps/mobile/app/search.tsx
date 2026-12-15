@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   View,
   Text,
@@ -7,17 +7,21 @@ import {
   ScrollView,
   Image,
   StyleSheet,
+  ActivityIndicator,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-
-const INITIAL_HISTORY = [
-  "Bánh xèo tôm nhảy",
-  "Bún chả cá",
-  "Hải sản Quy Nhơn",
-  "Bún đậu mắm tôm",
-];
+import {
+  addSearchHistory5Days,
+  clearSearchHistory5Days,
+  loadSearchHistory5Days,
+  removeSearchHistory5Days,
+} from "../src/utils/searchHistory";
+import {
+  fetchRankedFoodPosts,
+  RankedFoodPostItem,
+} from "../src/services/foodApi";
 
 const CATEGORIES = [
   { id: "1", name: "Hải sản", emoji: "🦐" },
@@ -27,30 +31,65 @@ const CATEGORIES = [
   { id: "5", name: "Đồ uống", emoji: "🥤" },
 ];
 
-const FEATURED_FOODS = [
-  {
-    id: "nb-1",
-    name: "Bánh xèo tôm nhảy",
-    sub: "Đặc sản Quy Nhơn",
-    likes: "1.2k lượt yêu thích",
-    image: "https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?w=300",
-  },
-  {
-    id: "nb-2",
-    name: "Bún chả cá",
-    sub: "Món nước",
-    likes: "540 lượt thích",
-    image: "https://images.unsplash.com/photo-1582878826629-29b7ad1cdc43?w=300",
-  },
-];
-
 export default function SearchScreen() {
   const router = useRouter();
   const [query, setQuery] = useState("");
-  const [history, setHistory] = useState(INITIAL_HISTORY);
+  const [history, setHistory] = useState<string[]>([]);
+  const [topFeatured, setTopFeatured] = useState<RankedFoodPostItem[]>([]);
+  const [loadingFeatured, setLoadingFeatured] = useState<boolean>(true);
 
-  const removeHistoryItem = (item: string) => {
-    setHistory(history.filter((h) => h !== item));
+  const refreshHistory = useCallback(async () => {
+    const list = await loadSearchHistory5Days();
+    setHistory(list);
+  }, []);
+
+  const loadTopRankingFoods = useCallback(async () => {
+    setLoadingFeatured(true);
+    try {
+      const ranked = await fetchRankedFoodPosts();
+      setTopFeatured(ranked.slice(0, 2));
+    } catch (error) {
+      console.log("[SearchScreen] Không tải được món xếp hạng:", error);
+      setTopFeatured([]);
+    } finally {
+      setLoadingFeatured(false);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      void refreshHistory();
+    }, [refreshHistory]),
+  );
+
+  useEffect(() => {
+    void loadTopRankingFoods();
+  }, [loadTopRankingFoods]);
+
+  const submitSearch = async (rawText: string) => {
+    const clean = rawText.trim();
+    if (!clean) return;
+
+    const updated = await addSearchHistory5Days(clean);
+    setHistory(updated);
+
+    router.push({
+      pathname: "/(tabs)",
+      params: {
+        searchQuery: clean,
+        navTs: String(Date.now()),
+      },
+    });
+  };
+
+  const handleRemoveHistoryItem = async (item: string) => {
+    const updated = await removeSearchHistory5Days(item);
+    setHistory(updated);
+  };
+
+  const handleClearAll = async () => {
+    await clearSearchHistory5Days();
+    setHistory([]);
   };
 
   return (
@@ -58,6 +97,7 @@ export default function SearchScreen() {
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scroll}
+        keyboardShouldPersistTaps="handled"
       >
         {/* Header */}
         <View style={styles.header}>
@@ -78,29 +118,52 @@ export default function SearchScreen() {
             placeholderTextColor="#888"
             value={query}
             onChangeText={setQuery}
+            returnKeyType="search"
+            onSubmitEditing={() => void submitSearch(query)}
             autoFocus
           />
-          <Ionicons name="search" size={24} color="#1A1A1A" />
+          {query.length > 0 && (
+            <TouchableOpacity
+              onPress={() => setQuery("")}
+              style={styles.clearInputBtn}
+              activeOpacity={0.75}
+            >
+              <Ionicons name="close-circle" size={18} color="#999" />
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity
+            onPress={() => void submitSearch(query)}
+            activeOpacity={0.75}
+          >
+            <Ionicons name="search" size={24} color="#1A1A1A" />
+          </TouchableOpacity>
         </View>
 
-        {/* Tìm kiếm gần đây */}
+        {/* Lịch sử tìm kiếm (5 ngày) */}
         {history.length > 0 && (
           <View style={styles.section}>
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>Tìm kiếm gần đây</Text>
-              <TouchableOpacity onPress={() => setHistory([])}>
+              <TouchableOpacity onPress={() => void handleClearAll()}>
                 <Text style={styles.greenLink}>Xóa tất cả</Text>
               </TouchableOpacity>
             </View>
             {history.map((item) => (
               <View key={item} style={styles.historyRow}>
                 <TouchableOpacity
-                  onPress={() => setQuery(item)}
-                  style={{ flex: 1 }}
+                  onPress={() => {
+                    setQuery(item);
+                    void submitSearch(item);
+                  }}
+                  style={styles.historyLabelWrap}
                 >
+                  <Ionicons name="time-outline" size={16} color="#777" />
                   <Text style={styles.historyText}>{item}</Text>
                 </TouchableOpacity>
-                <TouchableOpacity onPress={() => removeHistoryItem(item)}>
+                <TouchableOpacity
+                  onPress={() => void handleRemoveHistoryItem(item)}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
                   <Ionicons name="close" size={18} color="#777" />
                 </TouchableOpacity>
               </View>
@@ -118,7 +181,7 @@ export default function SearchScreen() {
               onPress={() =>
                 router.push({
                   pathname: "/search-category",
-                  params: { category: "Hải sản" },
+                  params: { category: CATEGORIES[0].name },
                 })
               }
             >
@@ -150,29 +213,60 @@ export default function SearchScreen() {
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Món ăn nổi bật</Text>
-            <TouchableOpacity onPress={() => router.push("/search-featured")}>
-              <Text style={styles.greenLink}>Xem thêm</Text>
-            </TouchableOpacity>
-          </View>
-          {FEATURED_FOODS.map((food) => (
             <TouchableOpacity
-              key={food.id}
-              style={styles.foodRow}
               onPress={() =>
                 router.push({
-                  pathname: "/food-detail",
-                  params: { id: food.id },
+                  pathname: "/(tabs)/two",
+                  params: {
+                    featured: "1",
+                    navTs: String(Date.now()),
+                  },
                 })
               }
             >
-              <Image source={{ uri: food.image }} style={styles.foodImg} />
-              <View style={styles.foodInfo}>
-                <Text style={styles.foodName}>{food.name}</Text>
-                <Text style={styles.foodSub}>{food.sub}</Text>
-                <Text style={styles.foodLikes}>{food.likes}</Text>
-              </View>
+              <Text style={styles.greenLink}>Xem thêm</Text>
             </TouchableOpacity>
-          ))}
+          </View>
+
+          {loadingFeatured ? (
+            <ActivityIndicator
+              size="small"
+              color="#198762"
+              style={{ marginVertical: 12 }}
+            />
+          ) : topFeatured.length === 0 ? (
+            <Text style={styles.emptyText}>Chưa có món nổi bật.</Text>
+          ) : (
+            topFeatured.map((food) => (
+              <TouchableOpacity
+                key={food.id}
+                style={styles.foodRow}
+                onPress={() =>
+                  router.push({
+                    pathname: "/food-detail",
+                    params: { id: food.id },
+                  })
+                }
+              >
+                {!!food.imageUrl && (
+                  <Image
+                    source={{ uri: food.imageUrl }}
+                    style={styles.foodImg}
+                  />
+                )}
+                <View style={styles.foodInfo}>
+                  <Text style={styles.foodName}>{food.name}</Text>
+                  <Text style={styles.foodSub}>
+                    {food.category || food.address}
+                  </Text>
+                  <Text style={styles.foodLikes}>
+                    ★ {Number(food.avgRating ?? food.rating ?? 0).toFixed(1)} ·{" "}
+                    {Number(food.reviewCount ?? 0)} đánh giá
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            ))
+          )}
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -199,8 +293,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     height: 48,
     marginBottom: 20,
+    gap: 6,
   },
   input: { flex: 1, fontSize: 15, color: "#1A1A1A" },
+  clearInputBtn: { padding: 2 },
   section: { marginVertical: 4 },
   sectionHeader: {
     flexDirection: "row",
@@ -215,9 +311,16 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
     paddingVertical: 8,
-    paddingLeft: 8,
+    paddingLeft: 4,
+  },
+  historyLabelWrap: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
   },
   historyText: { fontSize: 14, color: "#555" },
+  emptyText: { fontSize: 13, color: "#777", paddingVertical: 8 },
   divider: { height: 1, backgroundColor: "#EEEEEE", marginVertical: 16 },
   catGrid: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
   catCard: {
