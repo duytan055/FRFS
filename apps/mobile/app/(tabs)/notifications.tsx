@@ -7,6 +7,7 @@ import {
   StyleSheet,
   ActivityIndicator,
   RefreshControl,
+  Alert,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
@@ -102,6 +103,12 @@ export default function NotificationsScreen({
       await markNotificationRead(item.id);
     }
 
+    // Bài / đánh giá bị từ chối không hiển thị công khai nên chỉ hiện nội dung thông báo
+    if (item.type?.endsWith("_REJECTED")) {
+      Alert.alert("Kết quả kiểm duyệt", item.message);
+      return;
+    }
+
     if (onOpenPost) {
       onOpenPost(item.postId);
       return;
@@ -194,9 +201,7 @@ export default function NotificationsScreen({
                 size={38}
                 color="#9CA3AF"
               />
-              <Text style={styles.stateText}>
-                Chưa có thông báo nào cho tài khoản này.
-              </Text>
+              <Text style={styles.stateText}>Chưa có thông báo nào.</Text>
             </View>
           }
           renderItem={({ item, index }) => {

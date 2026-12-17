@@ -1,6 +1,19 @@
 import React, { useEffect, useRef, useState } from "react";
-import { View, StyleSheet, ActivityIndicator, Image } from "react-native";
-import MapView, { Marker, Region } from "react-native-maps";
+import {
+  View,
+  StyleSheet,
+  ActivityIndicator,
+  Image,
+  TouchableOpacity,
+} from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import {
+  Map,
+  Camera,
+  Marker,
+  UserLocation,
+  type CameraRef,
+} from "@maplibre/maplibre-react-native";
 import * as Location from "expo-location";
 import { PlaceDetail } from "./PlaceDetailSheet";
 
@@ -23,6 +36,10 @@ interface FreeFoodMapProps {
   onSelectPlace?: (place: MapPlace) => void;
 }
 
+const OPENFREEMAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
+const DEFAULT_CENTER: [number, number] = [109.2196, 13.7829]; // [lng, lat]
+const USER_ZOOM = 15; // càng lớn càng sát (13: cả thành phố, 15: vài khu phố, 17: từng con đường)
+
 function FoodPhotoMarker({
   place,
   isHighlighted,
@@ -32,23 +49,11 @@ function FoodPhotoMarker({
   isHighlighted: boolean;
   onPress: () => void;
 }) {
-  const [tracksViewChanges, setTracksViewChanges] = useState(true);
-
-  useEffect(() => {
-    setTracksViewChanges(true);
-    const timer = setTimeout(() => {
-      setTracksViewChanges(false);
-    }, 600);
-    return () => clearTimeout(timer);
-  }, [isHighlighted, place.image]);
-
   return (
     <Marker
-      coordinate={{ latitude: place.lat, longitude: place.lng }}
+      id={`place-marker-${place.id}`}
+      lngLat={[place.lng, place.lat]}
       onPress={onPress}
-      tracksViewChanges={isHighlighted || tracksViewChanges}
-      anchor={{ x: 0.5, y: 0.5 }}
-      zIndex={isHighlighted ? 50 : 1}
     >
       <View
         style={[
@@ -64,11 +69,6 @@ function FoodPhotoMarker({
               isHighlighted && styles.markerAvatarHighlighted,
             ]}
             resizeMode="cover"
-            onLoadEnd={() => {
-              if (!isHighlighted) {
-                setTracksViewChanges(false);
-              }
-            }}
           />
         )}
       </View>
@@ -82,31 +82,97 @@ export default function FreeFoodMap({
   highlightedPlaceId,
   onSelectPlace,
 }: FreeFoodMapProps) {
-  const mapRef = useRef<MapView | null>(null);
-  const [userLocation, setUserLocation] = useState<{
-    latitude: number;
-    longitude: number;
-  } | null>(null);
+  const cameraRef = useRef<CameraRef | null>(null);
+  const [userLocation, setUserLocation] = useState<[number, number] | null>(
+    null,
+  );
   const [loading, setLoading] = useState(true);
+  const [hasLocationPermission, setHasLocationPermission] = useState(false);
 
-  const markersToRender = places ?? [];
+  const markersToRender = (places ?? []).filter(
+    (p) => Number.isFinite(p.lat) && Number.isFinite(p.lng),
+  );
+
+  const focusLocationRef = useRef(focusLocation);
+  focusLocationRef.current = focusLocation;
+
+  // Vị trí mới nhất đã biết của người dùng (cập nhật liên tục bằng watchPosition)
+  const latestCoordsRef = useRef<[number, number] | null>(null);
+  const hasAutoCenteredRef = useRef(false);
+
+  const flyToUser = (coords: [number, number]) => {
+    cameraRef.current?.flyTo?.({
+      center: coords,
+      zoom: USER_ZOOM,
+      duration: 800,
+    });
+  };
+
+  // Nút định vị: bay ngay tới vị trí mới nhất, không chờ GPS
+  const handleLocatePress = () => {
+    const coords = latestCoordsRef.current ?? userLocation;
+    if (coords) flyToUser(coords);
+  };
+
+  // Theo dõi vị trí liên tục khi đã có quyền
+  useEffect(() => {
+    if (!hasLocationPermission) return;
+    let subscription: Location.LocationSubscription | null = null;
+    let cancelled = false;
+
+    Location.watchPositionAsync(
+      {
+        accuracy: Location.Accuracy.Balanced,
+        distanceInterval: 10,
+        timeInterval: 5000,
+      },
+      (loc) => {
+        const coords: [number, number] = [
+          loc.coords.longitude,
+          loc.coords.latitude,
+        ];
+        latestCoordsRef.current = coords;
+        // Lần đầu có vị trí chính xác: bay tới đó (trừ khi đang xem một địa điểm cụ thể)
+        if (!hasAutoCenteredRef.current) {
+          hasAutoCenteredRef.current = true;
+          if (!focusLocationRef.current) flyToUser(coords);
+        }
+      },
+    )
+      .then((sub) => {
+        if (cancelled) sub.remove();
+        else subscription = sub;
+      })
+      .catch((error) =>
+        console.log("Không theo dõi được vị trí hiện tại:", error),
+      );
+
+    return () => {
+      cancelled = true;
+      subscription?.remove();
+    };
+  }, [hasLocationPermission]);
 
   useEffect(() => {
     (async () => {
       try {
         const { status } = await Location.requestForegroundPermissionsAsync();
         if (status !== "granted") {
-          setUserLocation({ latitude: 13.7829, longitude: 109.2196 });
+          setUserLocation(DEFAULT_CENTER);
           setLoading(false);
           return;
         }
+        setHasLocationPermission(true);
 
         const lastKnown = await Location.getLastKnownPositionAsync({});
         if (lastKnown) {
-          setUserLocation({
-            latitude: lastKnown.coords.latitude,
-            longitude: lastKnown.coords.longitude,
-          });
+          // Hiện bản đồ ngay bằng vị trí gần nhất; watchPosition sẽ cập nhật sau
+          const coords: [number, number] = [
+            lastKnown.coords.longitude,
+            lastKnown.coords.latitude,
+          ];
+          latestCoordsRef.current = coords;
+          setUserLocation(coords);
           setLoading(false);
           return;
         }
@@ -114,13 +180,11 @@ export default function FreeFoodMap({
         const loc = await Location.getCurrentPositionAsync({
           accuracy: Location.Accuracy.Balanced,
         });
-        setUserLocation({
-          latitude: loc.coords.latitude,
-          longitude: loc.coords.longitude,
-        });
+        latestCoordsRef.current = [loc.coords.longitude, loc.coords.latitude];
+        setUserLocation(latestCoordsRef.current);
       } catch (error) {
         console.log("Không lấy được GPS, dùng vị trí mặc định:", error);
-        setUserLocation({ latitude: 13.7829, longitude: 109.2196 });
+        setUserLocation(DEFAULT_CENTER);
       } finally {
         setLoading(false);
       }
@@ -133,16 +197,18 @@ export default function FreeFoodMap({
       focusLocation &&
       Number.isFinite(focusLocation.latitude) &&
       Number.isFinite(focusLocation.longitude) &&
-      mapRef.current
+      cameraRef.current
     ) {
-      const targetRegion: Region = {
-        latitude: focusLocation.latitude,
-        longitude: focusLocation.longitude,
-        latitudeDelta: 0.008,
-        longitudeDelta: 0.008,
-      };
+      const targetCenter: [number, number] = [
+        focusLocation.longitude,
+        focusLocation.latitude,
+      ];
       const timer = setTimeout(() => {
-        mapRef.current?.animateToRegion(targetRegion, 700);
+        cameraRef.current?.flyTo?.({
+          center: targetCenter,
+          zoom: 15,
+          duration: 700,
+        });
       }, 150);
       return () => clearTimeout(timer);
     }
@@ -156,20 +222,29 @@ export default function FreeFoodMap({
     );
   }
 
+  const hasFocus =
+    !!focusLocation &&
+    Number.isFinite(focusLocation.latitude) &&
+    Number.isFinite(focusLocation.longitude);
+
+  const initialCenter: [number, number] = hasFocus
+    ? [focusLocation!.longitude, focusLocation!.latitude]
+    : userLocation;
+
   return (
     <View style={styles.container}>
-      <MapView
-        ref={mapRef}
+      <Map
         style={styles.map}
-        mapType="standard"
-        initialRegion={{
-          latitude: focusLocation?.latitude ?? userLocation.latitude,
-          longitude: focusLocation?.longitude ?? userLocation.longitude,
-          latitudeDelta: 0.025,
-          longitudeDelta: 0.025,
-        }}
-        showsUserLocation={true}
+        mapStyle={OPENFREEMAP_STYLE_URL}
       >
+        <Camera
+          ref={cameraRef}
+          initialViewState={{
+            center: initialCenter,
+            zoom: hasFocus || hasLocationPermission ? USER_ZOOM : 13.5,
+          }}
+        />
+        {hasLocationPermission && <UserLocation accuracy heading animated />}
         {markersToRender.map((place) => (
           <FoodPhotoMarker
             key={place.id}
@@ -178,7 +253,17 @@ export default function FreeFoodMap({
             onPress={() => onSelectPlace && onSelectPlace(place)}
           />
         ))}
-      </MapView>
+      </Map>
+
+      {hasLocationPermission && (
+        <TouchableOpacity
+          style={styles.locateButton}
+          onPress={handleLocatePress}
+          activeOpacity={0.8}
+        >
+          <Ionicons name="locate" size={22} color="#198762" />
+        </TouchableOpacity>
+      )}
     </View>
   );
 }
@@ -187,6 +272,22 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   map: { width: "100%", height: "100%" },
   loader: { flex: 1, justifyContent: "center", alignItems: "center" },
+  locateButton: {
+    position: "absolute",
+    right: 16,
+    bottom: 120,
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: "#FFFFFF",
+    justifyContent: "center",
+    alignItems: "center",
+    elevation: 6,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+  },
   markerRing: {
     width: 52,
     height: 52,

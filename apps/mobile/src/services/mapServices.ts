@@ -8,6 +8,7 @@ export interface AddressSuggestion {
 
 interface PhotonFeature {
   properties?: {
+    osm_id?: number | string;
     name?: string;
     street?: string;
     district?: string;
@@ -40,6 +41,7 @@ const DEFAULT_LOCATION = {
 
 const SEARCH_LIMIT = 5;
 const CACHE_DURATION = 5 * 60 * 1000;
+const REQUEST_TIMEOUT_MS = 8000;
 
 const searchCache = new Map<
   string,
@@ -62,7 +64,6 @@ const getCache = <T>(
   key: string,
 ): T | null => {
   const item = cache.get(key);
-
   if (!item) return null;
 
   if (Date.now() > item.expiresAt) {
@@ -95,17 +96,38 @@ const isValidCoordinates = (latitude: number, longitude: number): boolean => {
   );
 };
 
+const fetchWithTimeout = async (
+  url: string,
+  init?: RequestInit,
+  timeoutMs = REQUEST_TIMEOUT_MS,
+): Promise<Response> => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      ...init,
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
 export const searchAddress = async (
   query: string,
+  biasLocation?: { latitude: number; longitude: number },
 ): Promise<AddressSuggestion[]> => {
   const keyword = query.trim();
-
   if (keyword.length < 2) return [];
 
-  const cacheKey = keyword.toLowerCase();
+  const activeLocation =
+    biasLocation &&
+    isValidCoordinates(biasLocation.latitude, biasLocation.longitude)
+      ? biasLocation
+      : DEFAULT_LOCATION;
 
+  const cacheKey = `${keyword.toLowerCase()}|${activeLocation.latitude.toFixed(2)},${activeLocation.longitude.toFixed(2)}`;
   const cached = getCache(searchCache, cacheKey);
-
   if (cached) return cached;
 
   try {
@@ -113,12 +135,13 @@ export const searchAddress = async (
       q: keyword,
       limit: String(SEARCH_LIMIT),
       lang: "vi",
-      lat: String(DEFAULT_LOCATION.latitude),
-      lon: String(DEFAULT_LOCATION.longitude),
+      lat: String(activeLocation.latitude),
+      lon: String(activeLocation.longitude),
     });
 
-    const response = await fetch(`${PHOTON_API}?${params.toString()}`);
-
+    const response = await fetchWithTimeout(
+      `${PHOTON_API}?${params.toString()}`,
+    );
     if (!response.ok) {
       throw new Error(`Photon API error: ${response.status}`);
     }
@@ -126,7 +149,7 @@ export const searchAddress = async (
     const data: PhotonResponse = await response.json();
 
     const results: AddressSuggestion[] = (data.features ?? [])
-      .map((item) => {
+      .map((item, idx) => {
         const properties = item.properties ?? {};
         const coordinates = item.geometry?.coordinates;
 
@@ -135,12 +158,11 @@ export const searchAddress = async (
         }
 
         const [longitude, latitude] = coordinates;
-
         if (!isValidCoordinates(latitude, longitude)) {
           return null;
         }
 
-        const address = [
+        const formattedAddress = [
           properties.name,
           properties.street,
           properties.district,
@@ -152,9 +174,16 @@ export const searchAddress = async (
           .filter((value, index, array) => array.indexOf(value) === index)
           .join(", ");
 
+        const fallbackCoords = `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
+        const address = formattedAddress || fallbackCoords;
+        const title = properties.name || properties.street || address;
+        const uniqueSuffix = properties.osm_id
+          ? String(properties.osm_id)
+          : String(idx);
+
         return {
-          id: `${latitude}_${longitude}`,
-          title: properties.name || properties.street || address,
+          id: `${latitude}_${longitude}_${uniqueSuffix}`,
+          title,
           address,
           latitude,
           longitude,
@@ -163,7 +192,6 @@ export const searchAddress = async (
       .filter((item): item is AddressSuggestion => item !== null);
 
     setCache(searchCache, cacheKey, results);
-
     return results;
   } catch (error) {
     console.error("[MapService] Search address:", error);
@@ -180,9 +208,7 @@ export const getAddressFromCoords = async (
   }
 
   const cacheKey = `${latitude.toFixed(4)},${longitude.toFixed(4)}`;
-
   const cached = getCache(addressCache, cacheKey);
-
   if (cached) return cached;
 
   try {
@@ -193,28 +219,28 @@ export const getAddressFromCoords = async (
       "accept-language": "vi",
     });
 
-    const response = await fetch(`${NOMINATIM_API}?${params.toString()}`, {
-      headers: {
-        "Accept-Language": "vi",
-        "User-Agent": "FRFS-FoodReviewApp/1.0 (contact@frfs.vn)",
+    const response = await fetchWithTimeout(
+      `${NOMINATIM_API}?${params.toString()}`,
+      {
+        headers: {
+          "Accept-Language": "vi",
+          "User-Agent": "FRFS-FoodReviewApp/1.0 (contact@frfs.vn)",
+        },
       },
-    });
+    );
 
     if (!response.ok) {
       throw new Error(`Nominatim API error: ${response.status}`);
     }
 
     const data: NominatimResponse = await response.json();
-
     const address =
       data.display_name || `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
 
     setCache(addressCache, cacheKey, address);
-
     return address;
   } catch (error) {
     console.error("[MapService] Reverse geocoding:", error);
-
     return `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
   }
 };
@@ -230,7 +256,6 @@ export const calculateDistanceKm = (
   }
 
   const EARTH_RADIUS_KM = 6371.0088;
-
   const toRadians = (degrees: number) => (degrees * Math.PI) / 180;
 
   const dLat = toRadians(lat2 - lat1);
@@ -242,9 +267,7 @@ export const calculateDistanceKm = (
       Math.cos(toRadians(lat2)) *
       Math.sin(dLon / 2) ** 2;
 
-  // Giới hạn sai số số thực trước khi tính căn bậc hai.
   const safeA = Math.min(1, Math.max(0, a));
-
   const c = 2 * Math.atan2(Math.sqrt(safeA), Math.sqrt(1 - safeA));
 
   return Number((EARTH_RADIUS_KM * c).toFixed(2));

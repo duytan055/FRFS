@@ -10,11 +10,18 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import MapView, { Marker, MapPressEvent, Region } from "react-native-maps";
+import {
+  Map,
+  Camera,
+  Marker,
+  type CameraRef,
+} from "@maplibre/maplibre-react-native";
 import * as Location from "expo-location";
 import { Ionicons } from "@expo/vector-icons";
 import { getAddressFromCoords } from "../src/services/mapServices";
 import { setPickedLocationDraft } from "../src/services/locationDraft";
+
+const MAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 
 export default function PickLocationScreen() {
   const router = useRouter();
@@ -29,7 +36,7 @@ export default function PickLocationScreen() {
   const initialLat = Number.isFinite(startLat) ? startLat : 13.7765;
   const initialLng = Number.isFinite(startLng) ? startLng : 109.2236;
 
-  const mapRef = useRef<MapView | null>(null);
+  const cameraRef = useRef<CameraRef | null>(null);
   const [queryAddress, setQueryAddress] = useState(
     typeof params.address === "string" ? params.address : "",
   );
@@ -42,14 +49,12 @@ export default function PickLocationScreen() {
   });
   const [searching, setSearching] = useState(false);
 
-  const zoomToCoord = (lat: number, lng: number, delta = 0.008) => {
-    const region: Region = {
-      latitude: lat,
-      longitude: lng,
-      latitudeDelta: delta,
-      longitudeDelta: delta,
-    };
-    mapRef.current?.animateToRegion(region, 600);
+  const zoomToCoord = (lat: number, lng: number) => {
+    cameraRef.current?.flyTo?.({
+      center: [lng, lat],
+      zoom: 16,
+      duration: 600,
+    });
   };
 
   // Nếu mở màn hình mà đã có địa chỉ sẵn thì tự thử tìm vị trí đó luôn
@@ -113,8 +118,10 @@ export default function PickLocationScreen() {
     }
   };
 
-  const handleMapPress = async (event: MapPressEvent) => {
-    const { latitude, longitude } = event.nativeEvent.coordinate;
+  const handleMapPress = async (event: {
+    nativeEvent: { lngLat: [number, number] };
+  }) => {
+    const [longitude, latitude] = event.nativeEvent.lngLat;
     setMarkerCoord({ latitude, longitude });
 
     try {
@@ -176,23 +183,28 @@ export default function PickLocationScreen() {
         </TouchableOpacity>
       </View>
 
-      <MapView
-        ref={mapRef}
+      <Map
         style={styles.map}
-        initialRegion={{
-          latitude: markerCoord.latitude,
-          longitude: markerCoord.longitude,
-          latitudeDelta: 0.015,
-          longitudeDelta: 0.015,
-        }}
+        mapStyle={MAP_STYLE_URL}
         onPress={handleMapPress}
       >
-        <Marker
-          coordinate={markerCoord}
-          draggable
-          onDragEnd={(e) => setMarkerCoord(e.nativeEvent.coordinate)}
+        <Camera
+          ref={cameraRef}
+          initialViewState={{
+            center: [markerCoord.longitude, markerCoord.latitude],
+            zoom: 15,
+          }}
         />
-      </MapView>
+        <Marker
+          id="picked-location"
+          lngLat={[markerCoord.longitude, markerCoord.latitude]}
+          anchor="bottom"
+        >
+          <View pointerEvents="none">
+            <Ionicons name="location" size={42} color="#E53935" />
+          </View>
+        </Marker>
+      </Map>
 
       <View style={styles.footer}>
         <Text style={styles.coordText}>
@@ -200,7 +212,7 @@ export default function PickLocationScreen() {
           {markerCoord.longitude.toFixed(5)}
         </Text>
         <Text style={styles.subText}>
-          Chạm vào bản đồ hoặc kéo ghim để chỉnh đúng vị trí quán rồi bấm Xong.
+          Chạm vào bản đồ để đặt ghim đúng vị trí quán rồi bấm Xong.
         </Text>
       </View>
     </SafeAreaView>

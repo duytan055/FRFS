@@ -52,6 +52,7 @@ export const getPublicPosts = async (
 ): Promise<void> => {
   try {
     const posts = await prisma.foodPost.findMany({
+      where: { moderationStatus: "APPROVED" },
       orderBy: { createdAt: "desc" },
       take: 200,
     });
@@ -173,6 +174,7 @@ export const createPost = async (
           typeof address === "string" && address.trim()
             ? address.trim()
             : `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+        moderationStatus: "PENDING",
       },
     });
 

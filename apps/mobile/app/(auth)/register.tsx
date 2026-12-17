@@ -10,9 +10,25 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { useRouter } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
+import { Ionicons, FontAwesome } from "@expo/vector-icons";
 import AuthHeader from "../../src/components/auth/AuthHeader";
 import { authApi } from "../../src/services/auth.service";
+import { signInWithGoogle } from "../../src/services/socialAuth.service";
+
+const PASSWORD_MIN_LENGTH = 8;
+const HAS_UPPERCASE = /[A-Z]/;
+const HAS_SPECIAL_CHAR = /[!@#$%^&*(),.?":{}|<>_\-+=/\\[\]~`]/;
+
+const getPasswordFormatError = (value: string): string => {
+  if (!value) return "";
+  const missing: string[] = [];
+  if (value.length < PASSWORD_MIN_LENGTH) missing.push("ít nhất 8 ký tự");
+  if (!HAS_UPPERCASE.test(value)) missing.push("1 chữ viết hoa");
+  if (!HAS_SPECIAL_CHAR.test(value)) missing.push("1 ký tự đặc biệt");
+
+  if (missing.length === 0) return "";
+  return `Mật khẩu cần có ${missing.join(", ")}.`;
+};
 
 export default function RegisterScreen() {
   const router = useRouter();
@@ -20,23 +36,38 @@ export default function RegisterScreen() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPass, setConfirmPass] = useState("");
+  const [passwordError, setPasswordError] = useState("");
   const [showPass, setShowPass] = useState(false);
   const [agreeTerms, setAgreeTerms] = useState(true);
   const [agreePrivacy, setAgreePrivacy] = useState(true);
   const [loading, setLoading] = useState(false);
+  const [socialLoading, setSocialLoading] = useState<"google" | null>(null);
+
+  const isBusy = loading || socialLoading !== null;
+
+  const handlePasswordChange = (text: string) => {
+    setPassword(text);
+    setPasswordError(getPasswordFormatError(text));
+  };
 
   const handleRegister = async () => {
-    if (!fullName.trim() || !email.trim() || !password) {
+    const trimmedName = fullName.trim();
+    const trimmedEmail = email.trim();
+
+    if (!trimmedName || !trimmedEmail || !password) {
       Alert.alert(
         "Thông báo",
         "Vui lòng nhập đầy đủ họ tên, email và mật khẩu.",
       );
       return;
     }
-    if (password.length < 6) {
-      Alert.alert("Thông báo", "Mật khẩu phải có ít nhất 6 ký tự.");
+
+    const passErr = getPasswordFormatError(password);
+    if (passErr) {
+      setPasswordError(passErr);
       return;
     }
+
     if (password !== confirmPass) {
       Alert.alert("Thông báo", "Mật khẩu xác nhận không khớp.");
       return;
@@ -51,11 +82,12 @@ export default function RegisterScreen() {
 
     try {
       setLoading(true);
-      await authApi.register(fullName.trim(), email.trim(), password);
+      setPasswordError("");
+      await authApi.register(trimmedName, trimmedEmail, password);
       Alert.alert("Thành công", "Mã OTP đã được gửi đến email của bạn.");
       router.push({
         pathname: "/(auth)/otp",
-        params: { email: email.trim(), purpose: "REGISTER" },
+        params: { email: trimmedEmail, purpose: "REGISTER" },
       });
     } catch (error: any) {
       console.log("REGISTER ERR:", {
@@ -69,6 +101,42 @@ export default function RegisterScreen() {
         error?.message ||
         "Đăng ký thất bại, vui lòng thử lại.";
       Alert.alert("Lỗi đăng ký", message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleGoogleRegister = async () => {
+    if (!agreeTerms || !agreePrivacy) {
+      Alert.alert(
+        "Thông báo",
+        "Vui lòng chấp nhận điều khoản dịch vụ và chính sách quyền riêng tư.",
+      );
+      return;
+    }
+
+    try {
+      setSocialLoading("google");
+      const result = await signInWithGoogle("register");
+      if (result?.user?.hasCompletedOnboarding === false) {
+        router.replace("/(auth)/onboarding");
+      } else {
+        router.replace("/(tabs)");
+      }
+    } catch (error: any) {
+      const msg = error?.message || "";
+      if (msg.includes("hủy")) {
+        return;
+      }
+
+      const serverMsg =
+        error?.response?.data?.message || error?.response?.data?.error;
+      Alert.alert(
+        "Đăng ký Google thất bại",
+        serverMsg || msg || "Không thể tiếp tục với Google.",
+      );
+    } finally {
+      setSocialLoading(null);
     }
   };
 
@@ -89,6 +157,7 @@ export default function RegisterScreen() {
             placeholderTextColor="#999"
             value={fullName}
             onChangeText={setFullName}
+            editable={!isBusy}
           />
 
           <TextInput
@@ -99,6 +168,7 @@ export default function RegisterScreen() {
             autoCapitalize="none"
             value={email}
             onChangeText={setEmail}
+            editable={!isBusy}
           />
 
           <TextInput
@@ -107,8 +177,12 @@ export default function RegisterScreen() {
             placeholderTextColor="#999"
             secureTextEntry={!showPass}
             value={password}
-            onChangeText={setPassword}
+            onChangeText={handlePasswordChange}
+            editable={!isBusy}
           />
+          {passwordError ? (
+            <Text style={styles.fieldErrorText}>{passwordError}</Text>
+          ) : null}
 
           <View style={styles.passBox}>
             <TextInput
@@ -118,8 +192,12 @@ export default function RegisterScreen() {
               secureTextEntry={!showPass}
               value={confirmPass}
               onChangeText={setConfirmPass}
+              editable={!isBusy}
             />
-            <TouchableOpacity onPress={() => setShowPass(!showPass)}>
+            <TouchableOpacity
+              onPress={() => setShowPass(!showPass)}
+              disabled={isBusy}
+            >
               <Ionicons
                 name={showPass ? "eye-off" : "eye"}
                 size={20}
@@ -131,6 +209,7 @@ export default function RegisterScreen() {
           <TouchableOpacity
             style={styles.checkRow}
             onPress={() => setAgreeTerms(!agreeTerms)}
+            disabled={isBusy}
           >
             <Ionicons
               name={agreeTerms ? "checkbox" : "square-outline"}
@@ -146,6 +225,7 @@ export default function RegisterScreen() {
           <TouchableOpacity
             style={styles.checkRow}
             onPress={() => setAgreePrivacy(!agreePrivacy)}
+            disabled={isBusy}
           >
             <Ionicons
               name={agreePrivacy ? "checkbox" : "square-outline"}
@@ -159,9 +239,9 @@ export default function RegisterScreen() {
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.blackBtn, loading && { opacity: 0.7 }]}
+            style={[styles.blackBtn, isBusy && { opacity: 0.7 }]}
             onPress={handleRegister}
-            disabled={loading}
+            disabled={isBusy}
             activeOpacity={0.85}
           >
             {loading ? (
@@ -172,9 +252,30 @@ export default function RegisterScreen() {
           </TouchableOpacity>
         </View>
 
+        <View style={styles.dividerWrap}>
+          <View style={styles.line} />
+          <Text style={styles.orLabel}>HOẶC</Text>
+          <View style={styles.line} />
+        </View>
+
+        <View style={styles.socialRow}>
+          <TouchableOpacity
+            style={[styles.ggCircle, isBusy && { opacity: 0.7 }]}
+            onPress={handleGoogleRegister}
+            disabled={isBusy}
+            activeOpacity={0.85}
+          >
+            {socialLoading === "google" ? (
+              <ActivityIndicator color="#DB4437" size="small" />
+            ) : (
+              <FontAwesome name="google" size={24} color="#DB4437" />
+            )}
+          </TouchableOpacity>
+        </View>
+
         <View style={styles.footerRow}>
           <Text style={styles.footerText}>Bạn đã có tài khoản ? </Text>
-          <TouchableOpacity onPress={() => router.back()}>
+          <TouchableOpacity onPress={() => router.back()} disabled={isBusy}>
             <Text style={styles.footerLink}>Đăng nhập ngay</Text>
           </TouchableOpacity>
         </View>
@@ -204,6 +305,13 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: "#1A1A1A",
     marginBottom: 12,
+  },
+  fieldErrorText: {
+    color: "#D9534F",
+    fontSize: 12,
+    marginTop: -6,
+    marginBottom: 10,
+    paddingHorizontal: 2,
   },
   passBox: {
     flexDirection: "row",
@@ -236,7 +344,35 @@ const styles = StyleSheet.create({
     marginTop: 14,
   },
   blackBtnText: { color: "#FFFFFF", fontWeight: "700", fontSize: 14 },
-  footerRow: { flexDirection: "row", justifyContent: "center", marginTop: 24 },
+  dividerWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginVertical: 20,
+  },
+  line: { flex: 1, height: 1, backgroundColor: "#B8B5AC" },
+  orLabel: {
+    marginHorizontal: 12,
+    fontSize: 12,
+    fontWeight: "800",
+    color: "#1A1A1A",
+  },
+  socialRow: {
+    flexDirection: "row",
+    justifyContent: "center",
+    gap: 36,
+    marginBottom: 16,
+  },
+  ggCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: "#FFFFFF",
+    justifyContent: "center",
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "#E0DDD5",
+  },
+  footerRow: { flexDirection: "row", justifyContent: "center", marginTop: 12 },
   footerText: { fontSize: 12, color: "#888" },
   footerLink: {
     fontSize: 12,

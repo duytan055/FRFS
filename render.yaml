@@ -1,0 +1,50 @@
+# Cấu hình deploy Render (Blueprint) - gói miễn phí.
+# Render > New > Blueprint > chọn repo này. Các biến có `sync: false` sẽ được hỏi khi tạo.
+services:
+  # Backend: api-gateway + auth + food + media chạy chung một dịch vụ
+  - type: web
+    name: frfs-backend
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm run build:backend
+    startCommand: pnpm run start:backend
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: MAIL_PROVIDER
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+
+  # Web admin: trang tĩnh (không giới hạn giờ chạy, không bị ngủ)
+  - type: web
+    name: frfs-admin
+    runtime: static
+    buildCommand: corepack enable && pnpm install --frozen-lockfile --filter admin-web... && pnpm run build:admin
+    staticPublishPath: apps/admin-web/dist
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Ví dụ: https://frfs-backend.onrender.com/api/v1
+      - key: VITE_API_URL
+        sync: false

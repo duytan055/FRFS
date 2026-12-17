@@ -7,7 +7,13 @@
     "dev": "turbo dev",
     "build": "turbo build",
     "lint": "turbo lint",
-    "typecheck": "turbo typecheck"
+    "typecheck": "turbo typecheck",
+    "build:backend": "pnpm --filter auth-service --filter food-service --filter media-service --filter api-gateway run build",
+    "start:backend": "node scripts/start-backend.mjs",
+    "build:admin": "pnpm --filter admin-web run build"
+  },
+  "engines": {
+    "node": ">=20"
   },
   "devDependencies": {
     "turbo": "^2.6.0",

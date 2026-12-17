@@ -148,6 +148,9 @@ vite.config.ts.timestamp-*
 # Astro generated types
 .astro/
 
+# Prisma generated clients
+**/src/generated/
+
 # Turbo Repo (https://turborepo.dev/)
 .turbo
 

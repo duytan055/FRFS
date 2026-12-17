@@ -57,8 +57,12 @@ export interface FoodPostItem {
   authorName?: string | null;
   price?: number | null;
   rating?: number | null;
+  moderationStatus?: ModerationStatus;
+  moderationNote?: string | null;
   createdAt: string;
 }
+
+export type ModerationStatus = "PENDING" | "APPROVED" | "REJECTED";
 
 export interface NotificationItem {
   id: string;
@@ -88,6 +92,7 @@ export interface PostReviewItem {
   comment?: string | null;
   imageUrl?: string | null;
   parentId?: string | null;
+  moderationStatus?: ModerationStatus;
   createdAt: string;
   updatedAt?: string;
 }
@@ -163,7 +168,7 @@ export async function fetchNotifications(
   const token = await getToken(explicitToken);
   if (!token) {
     throw new Error(
-      "Không tìm thấy accessToken trong AsyncStorage, hãy đăng nhập trước.",
+      "Vui lòng đăng nhập để tiếp tục.",
     );
   }
 
@@ -297,7 +302,7 @@ export async function createFoodPost(
   const token = await getToken(explicitToken);
   if (!token) {
     throw new Error(
-      "Không tìm thấy accessToken trong AsyncStorage, hãy đăng nhập trước.",
+      "Vui lòng đăng nhập để tiếp tục.",
     );
   }
 
@@ -323,7 +328,7 @@ export async function fetchMyPosts(
   const token = await getToken(explicitToken);
   if (!token) {
     throw new Error(
-      "Không tìm thấy accessToken trong AsyncStorage, hãy đăng nhập trước.",
+      "Vui lòng đăng nhập để tiếp tục.",
     );
   }
 
@@ -398,7 +403,7 @@ export async function deleteFoodPost(
   const token = await getToken(explicitToken);
   if (!token) {
     throw new Error(
-      "Không tìm thấy accessToken trong AsyncStorage, hãy đăng nhập trước.",
+      "Vui lòng đăng nhập để tiếp tục.",
     );
   }
 
@@ -427,8 +432,11 @@ export async function fetchPostReviews(
     throw new Error("Thiếu mã bài đăng hợp lệ.");
   }
 
+  // Gửi kèm token (nếu có) để thấy cả đánh giá đang chờ duyệt của chính mình
+  const token = await getToken();
   const res = await fetch(
     `${API_BASE_URL}/posts/${encodeURIComponent(cleanId)}/reviews`,
+    token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
   );
   const json = await res.json().catch(() => ({}));
 
@@ -457,7 +465,7 @@ export async function upsertPostReview(
   const token = await getToken(explicitToken);
   if (!token) {
     throw new Error(
-      "Không tìm thấy accessToken trong AsyncStorage, hãy đăng nhập trước.",
+      "Vui lòng đăng nhập để tiếp tục.",
     );
   }
 
@@ -495,7 +503,7 @@ export async function deletePostReview(
   const token = await getToken(explicitToken);
   if (!token) {
     throw new Error(
-      "Không tìm thấy accessToken trong AsyncStorage, hãy đăng nhập trước.",
+      "Vui lòng đăng nhập để tiếp tục.",
     );
   }
 

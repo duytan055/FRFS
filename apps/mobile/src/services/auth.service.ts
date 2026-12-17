@@ -99,6 +99,22 @@ export const authApi = {
     return data;
   },
 
+  loginWithGoogle: async (
+    idToken: string,
+    mode: "login" | "register" = "register",
+  ) => {
+    const res = await api.post("/auth/google", { idToken, mode });
+    const data = res.data?.data ?? res.data;
+    if (data?.accessToken) {
+      await AsyncStorage.setItem("accessToken", data.accessToken);
+      const normalized = normalizeUser(data.user);
+      if (normalized) {
+        await AsyncStorage.setItem("user", JSON.stringify(normalized));
+      }
+    }
+    return data;
+  },
+
   completeOnboarding: async (payload: {
     favoriteCategories: string[];
     tastePreferences: string[];
@@ -127,7 +143,6 @@ export const authApi = {
     const merged = {
       ...payload,
       ...(normalized || {}),
-      // Ưu tiên giá trị vừa lưu nếu server không trả lại field tương ứng
       fullName: normalized?.fullName || payload.fullName || "",
       phone: normalized?.phone ?? payload.phone ?? "",
       email: normalized?.email || payload.email || "",
@@ -139,19 +154,32 @@ export const authApi = {
 
   uploadAvatar: async (imageUri: string) => {
     const formData = new FormData();
-    const filename = imageUri.split("/").pop() || "avatar.jpg";
-    const match = /\.(\w+)$/.exec(filename);
-    const type = match ? `image/${match[1]}` : "image/jpeg";
+    const rawName = imageUri.split("/").pop() || "avatar.jpg";
+    const extMatch = /\.(\w+)$/.exec(rawName);
+    const ext = extMatch ? extMatch[1].toLowerCase() : "jpg";
+    const mimeType =
+      ext === "png"
+        ? "image/png"
+        : ext === "webp"
+          ? "image/webp"
+          : "image/jpeg";
+    const safeExt =
+      mimeType === "image/png"
+        ? "png"
+        : mimeType === "image/webp"
+          ? "webp"
+          : "jpg";
+    const filename = rawName.includes(".")
+      ? rawName.replace(/\.\w+$/, `.${safeExt}`)
+      : `avatar.${safeExt}`;
 
     formData.append("avatar", {
       uri: imageUri,
       name: filename,
-      type,
+      type: mimeType,
     } as any);
 
-    const res = await api.post("/users/me/avatar", formData, {
-      headers: { "Content-Type": "multipart/form-data" },
-    });
+    const res = await api.post("/users/me/avatar", formData);
     const avatarUrl =
       res.data?.data?.avatarUrl ||
       res.data?.data?.profile?.avatarUrl ||
@@ -177,4 +205,67 @@ export const resendOtpApi = async (
     purpose,
   });
   return response.data;
+};
+
+export const forgotPasswordApi = {
+  requestOtp: async (email: string) => {
+    const res = await api.post("/auth/forgot-password/request-otp", {
+      email: email.trim().toLowerCase(),
+    });
+    return res.data;
+  },
+
+  resendOtp: async (email: string) => {
+    const res = await api.post("/auth/resend-otp", {
+      email: email.trim().toLowerCase(),
+      purpose: "FORGOT_PASSWORD",
+    });
+    return res.data;
+  },
+
+  verifyOtp: async (email: string, code: string) => {
+    const res = await api.post("/auth/forgot-password/verify-otp", {
+      email: email.trim().toLowerCase(),
+      code: code.trim(),
+    });
+    return res.data;
+  },
+
+  resetPassword: async (resetToken: string, newPassword: string) => {
+    const res = await api.post("/auth/forgot-password/reset", {
+      resetToken,
+      newPassword,
+    });
+    return res.data;
+  },
+};
+
+export const profileAuthApi = {
+  requestChangePasswordOtp: async () => {
+    const res = await api.post("/auth/change-password/request-otp");
+    return res.data;
+  },
+
+  confirmChangePassword: async (code: string, newPassword: string) => {
+    const res = await api.post("/auth/change-password/confirm", {
+      code: code.trim(),
+      newPassword,
+    });
+    return res.data;
+  },
+
+  requestChangeEmailOtp: async (newEmail: string) => {
+    const res = await api.post("/auth/change-email/request-otp", {
+      newEmail: newEmail.trim().toLowerCase(),
+    });
+    return res.data;
+  },
+
+  confirmChangeEmail: async (newEmail: string, code: string) => {
+    const res = await api.post("/auth/change-email/confirm", {
+      newEmail: newEmail.trim().toLowerCase(),
+      code: code.trim(),
+    });
+    return res.data;
+  },
 };

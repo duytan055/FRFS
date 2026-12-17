@@ -1,6 +1,7 @@
 generator client {
   provider        = "prisma-client-js"
   previewFeatures = ["multiSchema"]
+  output          = "../src/generated/prisma"
 }
 
 datasource db {
@@ -10,20 +11,36 @@ datasource db {
 }
 
 model User {
-  id                     String       @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
-  email                  String       @unique @db.VarChar(255)
-  phone                  String?      @unique @db.VarChar(20)
-  passwordHash           String       @map("password_hash")
-  isVerified             Boolean      @default(false) @map("is_verified")
-  twoFactorEnabled       Boolean      @default(false) @map("two_factor_enabled")
-  hasCompletedOnboarding Boolean      @default(false) @map("has_completed_onboarding")
-  status                 String       @default("ACTIVE") @db.VarChar(20)
-  createdAt              DateTime     @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt              DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+  id                     String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email                  String          @unique @db.VarChar(255)
+  phone                  String?         @unique @db.VarChar(20)
+  passwordHash           String?         @map("password_hash")
+  isVerified             Boolean         @default(false) @map("is_verified")
+  twoFactorEnabled       Boolean         @default(false) @map("two_factor_enabled")
+  hasCompletedOnboarding Boolean         @default(false) @map("has_completed_onboarding")
+  status                 String          @default("ACTIVE") @db.VarChar(20)
+  role                   String          @default("USER") @db.VarChar(20) // "USER" | "ADMIN"
+  createdAt              DateTime        @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt              DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
   profile                UserProfile?
+  socialAccounts         SocialAccount[]
 
   @@map("users")
+  @@schema("auth_schema")
+}
+
+model SocialAccount {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  provider   String   @db.VarChar(20) // "google"
+  providerId String   @map("provider_id") @db.VarChar(255)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerId])
+  @@map("social_accounts")
   @@schema("auth_schema")
 }
 
@@ -47,7 +64,7 @@ model UserProfile {
 }
 
 model OtpCode {
-  id        String   @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   email     String   @db.VarChar(255)
   code      String   @db.VarChar(6)
   purpose   String   @db.VarChar(30)
