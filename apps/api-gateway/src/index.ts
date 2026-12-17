@@ -79,6 +79,14 @@ app.use("/api/v1/notifications", (req, res) =>
 app.use("/api/v1/media", (req, res) =>
   proxyRequest(req, res, MEDIA_SERVICE_URL),
 );
+// Trang quản trị: quản lý người dùng ở auth-service, còn lại (bài đăng, đánh giá, thống kê) ở food-service.
+// Thứ tự quan trọng: /admin/users phải đứng trước /admin.
+app.use("/api/v1/admin/users", (req, res) =>
+  proxyRequest(req, res, AUTH_SERVICE_URL),
+);
+app.use("/api/v1/admin", (req, res) =>
+  proxyRequest(req, res, FOOD_SERVICE_URL),
+);
 
 const PORT = Number(process.env.PORT) || 3000;
 app.listen(PORT, () => {

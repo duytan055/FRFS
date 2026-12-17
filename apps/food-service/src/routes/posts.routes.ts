@@ -1,13 +1,15 @@
 import { Router, Request, Response } from "express";
 import { prisma } from "../config/db";
-import { AuthRequest, verifyToken } from "../middlewares/auth.middleware";
+import {
+  AuthRequest,
+  optionalAuth,
+  verifyToken,
+} from "../middlewares/auth.middleware";
 import { rankPostsByBayesianAverage } from "../utils/bayesianRanking";
+import { notifyForVisibleReview } from "../utils/reviewNotifications";
+import { deleteImageFromMediaService } from "../utils/media";
 
 const router = Router();
-
-const MEDIA_SERVICE_URL = (
-  process.env.MEDIA_SERVICE_URL || "http://localhost:3003"
-).replace(/\/+$/, "");
 
 const isValidCoord = (lat: number, lng: number) =>
   Number.isFinite(lat) &&
@@ -69,33 +71,12 @@ function parseStrictRating(raw: unknown): ParseStrictIntResult {
   return { ok: true, value: num };
 }
 
-async function deleteImageFromMediaService(
-  imageUrl?: string | null,
-): Promise<void> {
-  if (!imageUrl || !imageUrl.trim()) return;
 
-  try {
-    const res = await fetch(`${MEDIA_SERVICE_URL}/api/v1/media`, {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ imageUrl: imageUrl.trim() }),
-    });
-
-    if (!res.ok) {
-      const text = await res.text().catch(() => "");
-      console.warn(
-        `[FoodService] Xóa ảnh trên media-service trả về ${res.status}: ${text}`,
-      );
-    }
-  } catch (err) {
-    console.warn("[FoodService] Không gọi được media-service để xóa ảnh:", err);
-  }
-}
-
-// Home Map chung: lấy danh sách bài đăng mới nhất
+// Home Map chung: lấy danh sách bài đăng mới nhất (chỉ bài đã được duyệt)
 router.get("/", async (_req: Request, res: Response): Promise<void> => {
   try {
     const posts = await prisma.foodPost.findMany({
+      where: { moderationStatus: "APPROVED" },
       orderBy: { createdAt: "desc" },
       take: 200,
     });
@@ -116,9 +97,10 @@ router.get("/rankings", async (req: Request, res: Response): Promise<void> => {
       Number.isFinite(mParam) && mParam >= 1 ? Math.floor(mParam) : 5;
 
     const posts = await prisma.foodPost.findMany({
+      where: { moderationStatus: "APPROVED" },
       include: {
         reviews: {
-          where: { rating: { not: null } },
+          where: { rating: { not: null }, moderationStatus: "APPROVED" },
           select: { rating: true },
         },
       },
@@ -189,10 +171,12 @@ router.get(
   },
 );
 
-// Lấy danh sách đánh giá + bình luận nối tiếp + trả lời + ảnh đối chiếu của một bài đăng
+// Lấy danh sách đánh giá + bình luận nối tiếp + trả lời + ảnh đối chiếu của một bài đăng.
+// Công khai: chỉ đánh giá đã duyệt. Người đăng nhập thấy thêm đánh giá đang chờ duyệt của chính mình.
 router.get(
   "/:id/reviews",
-  async (req: Request, res: Response): Promise<void> => {
+  optionalAuth,
+  async (req: AuthRequest, res: Response): Promise<void> => {
     try {
       const postId = String(req.params.id || "").trim();
       if (!postId) {
@@ -200,12 +184,24 @@ router.get(
         return;
       }
 
+      const viewerId = req.user?.userId;
       const reviews = await prisma.postReview.findMany({
-        where: { postId },
+        where: {
+          postId,
+          OR: [
+            { moderationStatus: "APPROVED" },
+            ...(viewerId
+              ? [{ userId: viewerId, moderationStatus: "PENDING" }]
+              : []),
+          ],
+        },
         orderBy: { createdAt: "asc" },
       });
 
+      // Điểm trung bình chỉ tính trên đánh giá đã duyệt
       const ratedItems = reviews.filter(
+        (item) => item.moderationStatus === "APPROVED",
+      ).filter(
         (item): item is typeof item & { rating: number } =>
           typeof item.rating === "number" &&
           item.rating >= 1 &&
@@ -262,7 +258,7 @@ router.post(
       }
 
       const post = await prisma.foodPost.findUnique({ where: { id: postId } });
-      if (!post) {
+      if (!post || post.moderationStatus !== "APPROVED") {
         res
           .status(404)
           .json({ success: false, message: "Không tìm thấy bài đăng" });
@@ -298,10 +294,14 @@ router.post(
           })
         : null;
 
-      if (parentReview && parentReview.postId !== postId) {
+      if (
+        parentReview &&
+        (parentReview.postId !== postId ||
+          parentReview.moderationStatus !== "APPROVED")
+      ) {
         res.status(400).json({
           success: false,
-          message: "Bình luận được trả lời không thuộc bài đăng này",
+          message: "Không thể trả lời bình luận này",
         });
         return;
       }
@@ -339,6 +339,9 @@ router.post(
         }
       }
 
+      // Có ảnh thì chờ admin duyệt, không có ảnh thì hiển thị ngay
+      const needsModeration = !!imageUrl;
+
       const created = await prisma.postReview.create({
         data: {
           postId,
@@ -348,46 +351,24 @@ router.post(
           comment,
           imageUrl,
           parentId: parentIdToSave,
+          moderationStatus: needsModeration ? "PENDING" : "APPROVED",
         },
       });
 
-      const displayActor = authorName || "Một người dùng";
-
-      if (parentReview && parentReview.userId !== userId) {
-        await prisma.notification.create({
-          data: {
-            recipientUserId: parentReview.userId,
-            actorUserId: userId,
-            actorName: authorName,
-            postId: post.id,
-            postName: post.name,
-            reviewId: created.id,
-            type: "REVIEW_REPLY",
-            message: `${displayActor} đã trả lời bình luận của bạn trên món "${post.name}".`,
-          },
-        });
-      } else if (post.userId !== userId) {
-        const notifMessage =
-          ratingToSave !== null
-            ? `${displayActor} đã đánh giá ${ratingToSave} sao cho món "${post.name}".`
-            : `${displayActor} đã bình luận thêm trên món "${post.name}".`;
-
-        await prisma.notification.create({
-          data: {
-            recipientUserId: post.userId,
-            actorUserId: userId,
-            actorName: authorName,
-            postId: post.id,
-            postName: post.name,
-            reviewId: created.id,
-            type: ratingToSave !== null ? "REVIEW_RATING" : "REVIEW_COMMENT",
-            message: notifMessage,
-          },
-        });
+      // Thông báo chỉ gửi khi đánh giá đã hiển thị; đánh giá chờ duyệt sẽ thông báo lúc admin duyệt
+      if (!needsModeration) {
+        await notifyForVisibleReview(
+          created,
+          post,
+          parentReview ? parentReview.userId : null,
+        );
       }
 
       res.status(201).json({
         success: true,
+        message: needsModeration
+          ? "Đánh giá có ảnh của bạn đang chờ quản trị viên duyệt."
+          : "Đã đăng đánh giá",
         data: created,
       });
     } catch (error) {
@@ -537,10 +518,16 @@ router.post(
             typeof address === "string" && address.trim()
               ? address.trim()
               : `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+          // Bài đăng mới luôn chờ admin duyệt ảnh trước khi hiển thị
+          moderationStatus: "PENDING",
         },
       });
 
-      res.status(201).json({ success: true, data: created });
+      res.status(201).json({
+        success: true,
+        message: "Bài đăng của bạn đang chờ quản trị viên duyệt.",
+        data: created,
+      });
     } catch (error) {
       console.error("[FoodService] POST /posts:", error);
       res

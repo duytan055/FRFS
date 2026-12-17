@@ -15,7 +15,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Location from "expo-location";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { authApi } from "../../src/services/auth.service";
 
 const CATEGORY_OPTIONS = [
@@ -82,14 +81,41 @@ const parseDobToIso = (dobText: string): string | undefined => {
   ) {
     return undefined;
   }
+
   const day = Number(dd);
   const month = Number(mm);
-  if (day < 1 || day > 31 || month < 1 || month > 12) {
+  const fullYearStr =
+    yy.length === 4 ? yy : Number(yy) > 30 ? `19${yy}` : `20${yy}`;
+  const year = Number(fullYearStr);
+
+  if (
+    !Number.isInteger(day) ||
+    !Number.isInteger(month) ||
+    !Number.isInteger(year)
+  ) {
     return undefined;
   }
-  const fullYear =
-    yy.length === 4 ? yy : Number(yy) > 30 ? `19${yy}` : `20${yy}`;
-  return `${fullYear}-${mm}-${dd}`;
+  if (
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    year < 1900 ||
+    year > 2100
+  ) {
+    return undefined;
+  }
+
+  const checkDate = new Date(year, month - 1, day);
+  if (
+    checkDate.getFullYear() !== year ||
+    checkDate.getMonth() !== month - 1 ||
+    checkDate.getDate() !== day
+  ) {
+    return undefined;
+  }
+
+  return `${fullYearStr}-${mm}-${dd}`;
 };
 
 const mapGenderToDb = (g: "Nam" | "Nữ" | null): string | undefined => {
@@ -117,12 +143,14 @@ export default function OnboardingScreen() {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    AsyncStorage.getItem("user").then((raw) => {
-      if (raw) {
-        const savedUser = JSON.parse(raw);
-        if (savedUser?.fullName) setFullName(savedUser.fullName);
-      }
-    });
+    authApi
+      .getStoredUser()
+      .then((savedUser) => {
+        if (savedUser?.fullName) {
+          setFullName(savedUser.fullName);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const toggleChip = (
@@ -155,35 +183,58 @@ export default function OnboardingScreen() {
   };
 
   const handleGetCurrentAddress = async () => {
+    if (locating || submitting) return;
     try {
       setLocating(true);
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== "granted") {
-        setAddress("Quy Nhơn, Bình Định");
+        Alert.alert(
+          "Quyền truy cập vị trí",
+          "Vui lòng cấp quyền vị trí để tự động lấy địa chỉ hiện tại, hoặc nhập địa chỉ thủ công.",
+        );
         return;
       }
+
       const loc = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.Balanced,
       });
+
       const reverse = await Location.reverseGeocodeAsync({
         latitude: loc.coords.latitude,
         longitude: loc.coords.longitude,
       });
-      if (reverse.length > 0) {
+
+      if (reverse && reverse.length > 0) {
         const place = reverse[0];
-        const formatted = [
+        const parts = [
+          place.streetNumber,
           place.street,
-          place.district,
+          place.name,
+          place.district || place.subregion,
           place.city || place.region,
         ]
-          .filter(Boolean)
-          .join(", ");
-        setAddress(formatted || "Quy Nhơn, Bình Định");
-      } else {
-        setAddress("Quy Nhơn, Bình Định");
+          .filter((item): item is string => Boolean(item && item.trim()))
+          .map((item) => item.trim());
+
+        const uniqueParts = parts.filter(
+          (item, index) => parts.indexOf(item) === index,
+        );
+
+        if (uniqueParts.length > 0) {
+          setAddress(uniqueParts.join(", "));
+          return;
+        }
       }
-    } catch {
-      setAddress("Quy Nhơn, Bình Định");
+
+      Alert.alert(
+        "Thông báo",
+        "Không tìm thấy tên địa chỉ cụ thể từ vị trí hiện tại. Vui lòng nhập địa chỉ.",
+      );
+    } catch (error: any) {
+      Alert.alert(
+        "Lỗi lấy vị trí",
+        error?.message || "Không thể lấy vị trí hiện tại lúc này.",
+      );
     } finally {
       setLocating(false);
     }
@@ -197,7 +248,10 @@ export default function OnboardingScreen() {
 
     const isoDob = dob ? parseDobToIso(dob) : undefined;
     if (dob && !isoDob) {
-      Alert.alert("Thông báo", "Ngày sinh chưa đúng định dạng DD/MM/YY.");
+      Alert.alert(
+        "Thông báo",
+        "Ngày sinh không hợp lệ hoặc chưa đúng định dạng DD/MM/YY.",
+      );
       return;
     }
 
@@ -226,7 +280,7 @@ export default function OnboardingScreen() {
       router.replace("/(tabs)");
     } catch (error: any) {
       const message =
-        error.response?.data?.message ||
+        error?.response?.data?.message ||
         "Không thể lưu thông tin, vui lòng thử lại.";
       Alert.alert("Lỗi", message);
     } finally {
@@ -297,6 +351,7 @@ export default function OnboardingScreen() {
           <ScrollView
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.formScroll}
+            keyboardShouldPersistTaps="handled"
           >
             <Text style={styles.label}>Họ và Tên</Text>
             <TextInput
@@ -305,6 +360,7 @@ export default function OnboardingScreen() {
               placeholderTextColor="#999"
               value={fullName}
               onChangeText={setFullName}
+              editable={!submitting}
             />
 
             <View style={styles.twoColRow}>
@@ -318,6 +374,7 @@ export default function OnboardingScreen() {
                     keyboardType="number-pad"
                     value={dob}
                     onChangeText={handleDobChange}
+                    editable={!submitting}
                   />
                   <Ionicons name="calendar" size={20} color="#D9534F" />
                 </View>
@@ -329,6 +386,7 @@ export default function OnboardingScreen() {
                   <TouchableOpacity
                     style={styles.genderOption}
                     onPress={() => setGender("Nam")}
+                    disabled={submitting}
                   >
                     <Text
                       style={[
@@ -343,6 +401,7 @@ export default function OnboardingScreen() {
                   <TouchableOpacity
                     style={styles.genderOption}
                     onPress={() => setGender("Nữ")}
+                    disabled={submitting}
                   >
                     <Text
                       style={[
@@ -365,11 +424,16 @@ export default function OnboardingScreen() {
                 placeholderTextColor="#999"
                 value={address}
                 onChangeText={setAddress}
+                editable={!submitting}
               />
               <Text style={styles.orText}>hoặc</Text>
               <TouchableOpacity
-                style={styles.pinBtn}
+                style={[
+                  styles.pinBtn,
+                  (locating || submitting) && { opacity: 0.5 },
+                ]}
                 onPress={handleGetCurrentAddress}
+                disabled={locating || submitting}
                 activeOpacity={0.75}
               >
                 {locating ? (
@@ -389,6 +453,7 @@ export default function OnboardingScreen() {
                     key={item.id}
                     style={[styles.chip, active && styles.chipActive]}
                     onPress={() => toggleChip(item.id, setSelectedCategories)}
+                    disabled={submitting}
                   >
                     <Text
                       style={[styles.chipText, active && styles.chipTextActive]}
@@ -409,6 +474,7 @@ export default function OnboardingScreen() {
                     key={item.id}
                     style={[styles.chip, active && styles.chipActive]}
                     onPress={() => toggleChip(item.id, setSelectedTastes)}
+                    disabled={submitting}
                   >
                     <Text
                       style={[styles.chipText, active && styles.chipTextActive]}

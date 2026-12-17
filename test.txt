@@ -46,3 +46,6 @@ npx expo start -c
 
 npx prisma db push
 npx prisma generate
+
+
+robocopy "D:\FRFS" "D:\f" /E /XD node_modules .git .expo android\build android\.cxx

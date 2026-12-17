@@ -189,7 +189,10 @@ export default function UploadPostModal() {
         rating,
       });
 
-      Alert.alert("Thành công", `Đã đăng bài "${name.trim()}"!`);
+      Alert.alert(
+        "Đã gửi bài đăng",
+        `Bài "${name.trim()}" đang chờ quản trị viên duyệt ảnh. Bài sẽ hiện trên bản đồ sau khi được duyệt, bạn sẽ nhận được thông báo.`,
+      );
       router.back();
     } catch (error: any) {
       Alert.alert("Đăng tải thất bại", error?.message || "Có lỗi xảy ra.");

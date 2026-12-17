@@ -1,6 +1,7 @@
 generator client {
   provider        = "prisma-client-js"
   previewFeatures = ["multiSchema"]
+  output          = "../src/generated/prisma"
 }
 
 datasource db {
@@ -22,12 +23,18 @@ model FoodPost {
   latitude    Float
   longitude   Float
   address     String       @db.Text
+  // Kiểm duyệt: "PENDING" | "APPROVED" | "REJECTED". Mặc định APPROVED để bài cũ vẫn hiển thị;
+  // bài mới được tạo với PENDING.
+  moderationStatus String    @default("APPROVED") @map("moderation_status") @db.VarChar(20)
+  moderationNote   String?   @map("moderation_note") @db.Text
+  moderatedAt      DateTime? @map("moderated_at") @db.Timestamptz()
   createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt   DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
   reviews     PostReview[]
   notifications Notification[]
 
+  @@index([moderationStatus, createdAt(sort: Desc)], map: "idx_food_posts_moderation_created")
   @@index([createdAt(sort: Desc)], map: "idx_food_posts_created_at")
   @@index([latitude, longitude], map: "idx_food_posts_lat_lng")
   @@index([userId, createdAt(sort: Desc)], map: "idx_food_posts_user_id_created")
@@ -44,6 +51,10 @@ model PostReview {
   comment       String?      @db.Text
   imageUrl      String?      @map("image_url") @db.Text
   parentId      String?      @map("parent_id") @db.Uuid // Trỏ tới bình luận đầu tiên của user này trên bài
+  // Kiểm duyệt: đánh giá có ảnh được tạo với PENDING, không có ảnh thì APPROVED ngay.
+  moderationStatus String    @default("APPROVED") @map("moderation_status") @db.VarChar(20)
+  moderationNote   String?   @map("moderation_note") @db.Text
+  moderatedAt      DateTime? @map("moderated_at") @db.Timestamptz()
   createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt     DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
@@ -53,6 +64,7 @@ model PostReview {
 
   @@index([postId, createdAt(sort: Desc)], map: "idx_post_reviews_post_created")
   @@index([postId, userId], map: "idx_post_reviews_post_user")
+  @@index([moderationStatus, createdAt(sort: Desc)], map: "idx_post_reviews_moderation_created")
   @@map("post_reviews")
   @@schema("food_schema")
 }

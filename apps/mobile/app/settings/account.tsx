@@ -24,7 +24,6 @@ type GenderOption = "Nam" | "Nữ";
 export default function AccountSettingsScreen() {
   const router = useRouter();
   const phoneInputRef = useRef<ComponentRef<typeof TextInput>>(null);
-  const emailInputRef = useRef<ComponentRef<typeof TextInput>>(null);
 
   const [userId, setUserId] = useState("00001");
   const [nickname, setNickname] = useState("");
@@ -35,7 +34,6 @@ export default function AccountSettingsScreen() {
     null,
   );
   const [editingPhone, setEditingPhone] = useState(false);
-  const [editingEmail, setEditingEmail] = useState(false);
   const [gender, setGender] = useState<GenderOption>("Nam");
   const [saving, setSaving] = useState(false);
   const [loadingProfile, setLoadingProfile] = useState(true);
@@ -127,18 +125,17 @@ export default function AccountSettingsScreen() {
     }
   };
 
-  const toggleEditEmail = () => {
-    const next = !editingEmail;
-    setEditingEmail(next);
-    if (next) {
-      setTimeout(() => emailInputRef.current?.focus(), 60);
-    }
+  const handleOpenChangeEmail = () => {
+    if (saving) return;
+    router.push({
+      pathname: "/settings/change-email" as never,
+      params: { currentEmail: email },
+    });
   };
 
   const handleSave = async () => {
     const trimmedName = nickname.trim();
     const trimmedPhone = phone.trim();
-    const trimmedEmail = email.trim().toLowerCase();
 
     if (!trimmedName) {
       Alert.alert("Thông báo", "Vui lòng nhập biệt danh.");
@@ -150,18 +147,11 @@ export default function AccountSettingsScreen() {
       return;
     }
 
-    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      Alert.alert("Thông báo", "Email chưa đúng định dạng.");
-      return;
-    }
-
     setEditingPhone(false);
-    setEditingEmail(false);
 
     const payload: Partial<UserProfile> = {
       fullName: trimmedName,
       phone: trimmedPhone,
-      email: trimmedEmail,
       gender,
     };
 
@@ -183,7 +173,6 @@ export default function AccountSettingsScreen() {
         ...(finalAvatar ? { avatarUrl: finalAvatar } : {}),
       });
 
-      // Cập nhật lại ngay trên trang hiện tại
       applyUserData(savedUser);
 
       Alert.alert("Thành công", "Đã cập nhật thông tin tài khoản.", [
@@ -287,28 +276,24 @@ export default function AccountSettingsScreen() {
           <Text style={styles.label}>Email</Text>
           <View style={styles.inlineRow}>
             <TextInput
-              ref={emailInputRef}
               style={[
                 styles.input,
                 { flex: 1, marginBottom: 0 },
-                !editingEmail && styles.disabledInput,
+                styles.disabledInput,
               ]}
               value={email}
-              onChangeText={setEmail}
-              editable={editingEmail && !saving}
-              placeholder="Nhập email"
+              editable={false}
+              placeholder="Chưa cập nhật"
               placeholderTextColor="#999"
               keyboardType="email-address"
               autoCapitalize="none"
             />
             <TouchableOpacity
               style={styles.editBlackBtn}
-              onPress={toggleEditEmail}
+              onPress={handleOpenChangeEmail}
               disabled={saving}
             >
-              <Text style={styles.editBlackText}>
-                {editingEmail ? "Xong" : "Sửa"}
-              </Text>
+              <Text style={styles.editBlackText}>Đổi</Text>
             </TouchableOpacity>
           </View>
 

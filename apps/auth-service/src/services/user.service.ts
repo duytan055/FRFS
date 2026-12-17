@@ -192,6 +192,11 @@ export const changePassword = async (
 ) => {
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user) throw new Error("Không tìm thấy người dùng");
+  if (!user.passwordHash) {
+    throw new Error(
+      "Tài khoản đăng nhập bằng Google chưa có mật khẩu. Vui lòng dùng chức năng Quên mật khẩu để tạo mật khẩu.",
+    );
+  }
 
   const isMatch = await bcrypt.compare(oldPassword, user.passwordHash);
   if (!isMatch) throw new Error("Mật khẩu hiện tại không đúng");

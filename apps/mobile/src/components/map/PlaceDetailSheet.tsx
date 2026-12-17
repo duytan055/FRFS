@@ -18,6 +18,7 @@ import {
   TextInput,
   ActivityIndicator,
   Alert,
+  Linking,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
@@ -45,8 +46,28 @@ export interface PlaceDetail {
   reviewCount: number;
   address: string;
   image: string;
+  lat?: number;
+  lng?: number;
   reviews?: { id: string; user: string; rating: string; comment: string }[];
 }
+
+// Mở Google Maps chỉ đường từ vị trí hiện tại tới quán.
+// Link chuẩn của Google: có app thì mở app, không có thì mở trình duyệt. Miễn phí, không cần API key.
+const openDirections = async (place: PlaceDetail) => {
+  const hasCoords =
+    Number.isFinite(place.lat) && Number.isFinite(place.lng);
+  const destination = hasCoords
+    ? `${place.lat},${place.lng}`
+    : place.address || place.name;
+  const url = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
+    destination,
+  )}&travelmode=driving`;
+  try {
+    await Linking.openURL(url);
+  } catch {
+    Alert.alert("Không thể mở bản đồ", "Vui lòng thử lại sau.");
+  }
+};
 
 interface Props {
   place: PlaceDetail | null;
@@ -315,12 +336,19 @@ export default function PlaceDetailSheet({
 
     setSubmitting(true);
     try {
-      await upsertPostReview(place.id, {
+      const created = await upsertPostReview(place.id, {
         rating: hasRatedAlready || isReplying ? null : selectedStars,
         comment: trimmedComment || null,
         imageUrl: comparisonImageUrl,
         parentId: replyTarget ? replyTarget.id : null,
       });
+
+      if (created?.moderationStatus === "PENDING") {
+        Alert.alert(
+          "Đang chờ duyệt",
+          "Đánh giá có ảnh của bạn sẽ hiển thị công khai sau khi quản trị viên duyệt. Bạn sẽ nhận được thông báo.",
+        );
+      }
 
       setCommentText("");
       setComparisonImageUrl(null);
@@ -379,6 +407,7 @@ export default function PlaceDetailSheet({
     const showRatingBadge =
       typeof rev.rating === "number" && rev.rating >= 1 && rev.rating <= 5;
     const isMenuOpen = openMenuReviewId === rev.id;
+    const isPending = rev.moderationStatus === "PENDING";
 
     return (
       <View
@@ -453,20 +482,29 @@ export default function PlaceDetailSheet({
           </View>
         ) : null}
 
-        <View style={styles.reviewFooterRow}>
-          <TouchableOpacity
-            style={styles.replyActionBtn}
-            activeOpacity={0.75}
-            onPress={() => {
-              if (!isExpanded) animateTo(SNAP_FULL);
-              setReplyTarget(rev);
-              setOpenMenuReviewId(null);
-            }}
-          >
-            <Ionicons name="return-down-forward" size={14} color="#198762" />
-            <Text style={styles.replyActionText}>Trả lời</Text>
-          </TouchableOpacity>
-        </View>
+        {isPending ? (
+          <View style={styles.pendingBadge}>
+            <Ionicons name="time-outline" size={13} color="#B45309" />
+            <Text style={styles.pendingBadgeText}>
+              Đang chờ duyệt · chỉ mình bạn thấy
+            </Text>
+          </View>
+        ) : (
+          <View style={styles.reviewFooterRow}>
+            <TouchableOpacity
+              style={styles.replyActionBtn}
+              activeOpacity={0.75}
+              onPress={() => {
+                if (!isExpanded) animateTo(SNAP_FULL);
+                setReplyTarget(rev);
+                setOpenMenuReviewId(null);
+              }}
+            >
+              <Ionicons name="return-down-forward" size={14} color="#198762" />
+              <Text style={styles.replyActionText}>Trả lời</Text>
+            </TouchableOpacity>
+          </View>
+        )}
       </View>
     );
   };
@@ -523,6 +561,15 @@ export default function PlaceDetailSheet({
         </View>
 
         <Text style={styles.addressText}>Địa chỉ: {place.address}</Text>
+
+        <TouchableOpacity
+          style={styles.directionsBtn}
+          activeOpacity={0.8}
+          onPress={() => openDirections(place)}
+        >
+          <Ionicons name="navigate" size={18} color="#FFFFFF" />
+          <Text style={styles.directionsText}>Chỉ đường</Text>
+        </TouchableOpacity>
 
         {!isExpanded && (
           <TouchableOpacity
@@ -797,6 +844,39 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: "#666",
     marginBottom: 10,
+  },
+  pendingBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    gap: 5,
+    marginTop: 8,
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    backgroundColor: "#FEF3C7",
+  },
+  pendingBadgeText: {
+    color: "#B45309",
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  directionsBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    alignSelf: "flex-start",
+    gap: 6,
+    backgroundColor: "#198762",
+    paddingVertical: 9,
+    paddingHorizontal: 16,
+    borderRadius: 20,
+    marginBottom: 12,
+  },
+  directionsText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "700",
   },
   pullUpHint: {
     backgroundColor: "#E8F5F0",

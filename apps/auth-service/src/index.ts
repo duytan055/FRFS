@@ -6,6 +6,7 @@ import express from "express";
 import cors from "cors";
 import authRoutes from "./routes/auth.routes";
 import userRoutes from "./routes/user.routes";
+import adminRoutes from "./routes/admin.routes";
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3001;
@@ -20,6 +21,7 @@ app.get("/health", (_req, res) => {
 
 app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/users", userRoutes);
+app.use("/api/v1/admin/users", adminRoutes);
 
 app.listen(PORT, HOST, () => {
   console.log(`🚀 auth-service đang chạy tại http://${HOST}:${PORT}`);

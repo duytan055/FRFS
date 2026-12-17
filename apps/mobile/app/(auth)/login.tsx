@@ -13,6 +13,7 @@ import { useRouter } from "expo-router";
 import { Ionicons, FontAwesome } from "@expo/vector-icons";
 import AuthHeader from "../../src/components/auth/AuthHeader";
 import { authApi } from "../../src/services/auth.service";
+import { signInWithGoogle } from "../../src/services/socialAuth.service";
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -21,38 +22,114 @@ export default function LoginScreen() {
   const [showPass, setShowPass] = useState(false);
   const [remember, setRemember] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [socialLoading, setSocialLoading] = useState<"google" | null>(null);
+
+  const isBusy = loading || socialLoading !== null;
 
   const handleLogin = async () => {
-    if (!account.trim() || !password) {
+    const normalizedAccount = account.trim();
+    if (!normalizedAccount || !password) {
       Alert.alert("Thông báo", "Vui lòng nhập đầy đủ email và mật khẩu.");
       return;
     }
 
     try {
       setLoading(true);
-      await authApi.login(account.trim(), password);
+      const res = await authApi.login(normalizedAccount, password);
+      const payload = res?.data ?? res;
+
+      if (payload?.requiresVerification) {
+        Alert.alert(
+          "Tài khoản chưa xác thực",
+          payload?.message ||
+            "Vui lòng nhập mã OTP kích hoạt đã được gửi về email của bạn.",
+        );
+        router.push({
+          pathname: "/(auth)/otp",
+          params: {
+            email: payload?.email || normalizedAccount,
+            purpose: "REGISTER",
+          },
+        });
+        return;
+      }
+
+      if (payload?.requires2FA) {
+        Alert.alert(
+          "Xác thực hai bước (2FA)",
+          payload?.message ||
+            "Mã OTP xác thực đăng nhập đã được gửi về email của bạn.",
+        );
+        router.push({
+          pathname: "/(auth)/otp",
+          params: {
+            email: payload?.email || normalizedAccount,
+            purpose: "2FA",
+          },
+        });
+        return;
+      }
 
       // Có tài khoản hợp lệ -> chuyển thẳng vào trang chủ Home (app/(tabs)/index.tsx)
       router.replace("/(tabs)");
     } catch (error: any) {
       const serverMsg =
-        error.response?.data?.message || error.response?.data?.error;
+        error?.response?.data?.message || error?.response?.data?.error;
 
-      if (error.response) {
-        // Server đã kiểm tra CSDL và từ chối (401/404)
+      if (error?.response) {
         Alert.alert(
           "Đăng nhập thất bại",
           serverMsg || "Tài khoản không tồn tại hoặc mật khẩu không chính xác.",
         );
       } else {
-        // Không chạm được tới server (sai IP/port hoặc chưa bật auth-service)
         Alert.alert(
           "Lỗi kết nối",
-          "Không thể kết nối tới máy chủ (port 3001). Kiểm tra lại backend đang chạy chưa.",
+          "Không thể kết nối tới máy chủ. Kiểm tra lại cấu hình API và trạng thái auth-service.",
         );
       }
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleGoogleLogin = async () => {
+    try {
+      setSocialLoading("google");
+      const result = await signInWithGoogle("login");
+      if (result?.user?.hasCompletedOnboarding === false) {
+        router.replace("/(auth)/onboarding");
+      } else {
+        router.replace("/(tabs)");
+      }
+    } catch (error: any) {
+      const msg = error?.message || "";
+      if (msg.includes("hủy")) {
+        return;
+      }
+
+      if (error?.response?.data?.code === "GOOGLE_NOT_REGISTERED") {
+        Alert.alert(
+          "Tài khoản chưa đăng ký",
+          "Tài khoản Google này chưa được đăng ký. Bạn có muốn đăng ký ngay không?",
+          [
+            { text: "Huỷ", style: "cancel" },
+            {
+              text: "Đăng ký",
+              onPress: () => router.push("/(auth)/register"),
+            },
+          ],
+        );
+        return;
+      }
+
+      const serverMsg =
+        error?.response?.data?.message || error?.response?.data?.error;
+      Alert.alert(
+        "Đăng nhập Google thất bại",
+        serverMsg || msg || "Không thể đăng nhập bằng Google.",
+      );
+    } finally {
+      setSocialLoading(null);
     }
   };
 
@@ -75,6 +152,7 @@ export default function LoginScreen() {
             autoCapitalize="none"
             value={account}
             onChangeText={setAccount}
+            editable={!isBusy}
           />
 
           <View style={styles.passBox}>
@@ -85,8 +163,12 @@ export default function LoginScreen() {
               secureTextEntry={!showPass}
               value={password}
               onChangeText={setPassword}
+              editable={!isBusy}
             />
-            <TouchableOpacity onPress={() => setShowPass(!showPass)}>
+            <TouchableOpacity
+              onPress={() => setShowPass(!showPass)}
+              disabled={isBusy}
+            >
               <Ionicons
                 name={showPass ? "eye-off" : "eye"}
                 size={20}
@@ -99,6 +181,7 @@ export default function LoginScreen() {
             <TouchableOpacity
               style={styles.rememberRow}
               onPress={() => setRemember(!remember)}
+              disabled={isBusy}
             >
               <Ionicons
                 name={remember ? "checkbox" : "square-outline"}
@@ -108,15 +191,18 @@ export default function LoginScreen() {
               <Text style={styles.rememberText}>Nhớ mật khẩu</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => router.push("./forgot-password")}
+              disabled={isBusy}
+            >
               <Text style={styles.forgotText}>Quên mật khẩu ?</Text>
             </TouchableOpacity>
           </View>
 
           <TouchableOpacity
-            style={[styles.blackBtn, loading && { opacity: 0.7 }]}
+            style={[styles.blackBtn, isBusy && { opacity: 0.7 }]}
             onPress={handleLogin}
-            disabled={loading}
+            disabled={isBusy}
             activeOpacity={0.85}
           >
             {loading ? (
@@ -135,26 +221,25 @@ export default function LoginScreen() {
 
         <View style={styles.socialRow}>
           <TouchableOpacity
-            style={styles.fbCircle}
-            onPress={() =>
-              Alert.alert("Thông báo", "Đăng nhập Facebook đang phát triển")
-            }
+            style={[styles.ggCircle, isBusy && { opacity: 0.7 }]}
+            onPress={handleGoogleLogin}
+            disabled={isBusy}
+            activeOpacity={0.85}
           >
-            <FontAwesome name="facebook" size={26} color="#FFFFFF" />
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.ggCircle}
-            onPress={() =>
-              Alert.alert("Thông báo", "Đăng nhập Google đang phát triển")
-            }
-          >
-            <FontAwesome name="google" size={24} color="#DB4437" />
+            {socialLoading === "google" ? (
+              <ActivityIndicator color="#DB4437" size="small" />
+            ) : (
+              <FontAwesome name="google" size={24} color="#DB4437" />
+            )}
           </TouchableOpacity>
         </View>
 
         <View style={styles.footerRow}>
           <Text style={styles.footerText}>Bạn chưa có tài khoản ? </Text>
-          <TouchableOpacity onPress={() => router.push("/(auth)/register")}>
+          <TouchableOpacity
+            onPress={() => router.push("/(auth)/register")}
+            disabled={isBusy}
+          >
             <Text style={styles.footerLink}>Đăng ký tại đây</Text>
           </TouchableOpacity>
         </View>
@@ -233,14 +318,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 36,
     marginBottom: 32,
-  },
-  fbCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: "#1877F2",
-    justifyContent: "center",
-    alignItems: "center",
   },
   ggCircle: {
     width: 48,

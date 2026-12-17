@@ -343,6 +343,16 @@ export default function ProfileScreen() {
                     {post.category ? (
                       <Text style={styles.postCategory}>{post.category}</Text>
                     ) : null}
+                    {post.moderationStatus === "PENDING" ? (
+                      <Text style={[styles.modBadge, styles.modPending]}>
+                        Đang chờ duyệt
+                      </Text>
+                    ) : post.moderationStatus === "REJECTED" ? (
+                      <Text style={[styles.modBadge, styles.modRejected]}>
+                        Không được duyệt
+                        {post.moderationNote ? `: ${post.moderationNote}` : ""}
+                      </Text>
+                    ) : null}
                     {typeof post.price === "number" ? (
                       <Text style={styles.postStat}>
                         {post.price.toLocaleString("vi-VN")}đ
@@ -567,6 +577,18 @@ const styles = StyleSheet.create({
   postName: { fontSize: 15, fontWeight: "700", color: "#1A1A1A", flex: 1 },
   postDate: { fontSize: 11, color: "#888" },
   postCategory: { fontSize: 12, color: "#666", marginVertical: 3 },
+  modBadge: {
+    alignSelf: "flex-start",
+    fontSize: 11,
+    fontWeight: "700",
+    paddingVertical: 2,
+    paddingHorizontal: 8,
+    borderRadius: 10,
+    overflow: "hidden",
+    marginBottom: 3,
+  },
+  modPending: { backgroundColor: "#FEF3C7", color: "#B45309" },
+  modRejected: { backgroundColor: "#FEE2E2", color: "#B91C1C" },
   postStat: { fontSize: 12, fontWeight: "600", color: "#198762", marginTop: 1 },
   postAddress: { fontSize: 12, color: "#777", marginTop: 3 },
   settingBtn: {
