@@ -218,7 +218,14 @@ export default function RegisterScreen() {
             />
             <Text style={styles.checkText}>
               Chấp nhận các{" "}
-              <Text style={styles.linkText}>Điều khoản dịch vụ</Text>
+              <Text
+                style={styles.linkText}
+                onPress={() =>
+                  router.push({ pathname: "/legal", params: { tab: "terms" } } as any)
+                }
+              >
+                Điều khoản dịch vụ
+              </Text>
             </Text>
           </TouchableOpacity>
 
@@ -234,7 +241,14 @@ export default function RegisterScreen() {
             />
             <Text style={styles.checkText}>
               Chấp nhận các{" "}
-              <Text style={styles.linkText}>Chính sách quyền riêng tư</Text>
+              <Text
+                style={styles.linkText}
+                onPress={() =>
+                  router.push({ pathname: "/legal", params: { tab: "privacy" } } as any)
+                }
+              >
+                Chính sách quyền riêng tư
+              </Text>
             </Text>
           </TouchableOpacity>
 

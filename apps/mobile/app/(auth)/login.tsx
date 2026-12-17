@@ -247,8 +247,24 @@ export default function LoginScreen() {
         {/* Điều khoản đã được chấp nhận lúc đăng ký; ở đây chỉ nhắc lại */}
         <Text style={styles.termsNote}>
           Bằng việc đăng nhập, bạn đồng ý với{" "}
-          <Text style={styles.termsLink}>Điều khoản dịch vụ</Text> và{" "}
-          <Text style={styles.termsLink}>Chính sách quyền riêng tư</Text> của
+          <Text
+            style={styles.termsLink}
+            onPress={() =>
+              router.push({ pathname: "/legal", params: { tab: "terms" } } as any)
+            }
+          >
+            Điều khoản dịch vụ
+          </Text>{" "}
+          và{" "}
+          <Text
+            style={styles.termsLink}
+            onPress={() =>
+              router.push({ pathname: "/legal", params: { tab: "privacy" } } as any)
+            }
+          >
+            Chính sách quyền riêng tư
+          </Text>{" "}
+          của
           FRFS.
         </Text>
       </ScrollView>

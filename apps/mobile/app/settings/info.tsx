@@ -14,22 +14,26 @@ import { Ionicons } from "@expo/vector-icons";
 export default function InfoSettingsScreen() {
   const router = useRouter();
 
-  const infoRows = [
+  const infoRows: { label: string; onPress: () => void }[] = [
     {
-      label: "Về ứng dụng FRFS",
-      detail: "Nền tảng khám phá & đánh giá ẩm thực địa phương Quy Nhơn.",
+      label: "Hướng dẫn sử dụng",
+      onPress: () => router.push("/guide" as any),
     },
     {
       label: "Điều khoản dịch vụ",
-      detail: "Quy định sử dụng và đăng tải nội dung đánh giá.",
+      onPress: () => router.push({ pathname: "/legal", params: { tab: "terms" } } as any),
     },
     {
       label: "Chính sách quyền riêng tư",
-      detail: "Cam kết bảo vệ dữ liệu cá nhân và vị trí người dùng.",
+      onPress: () => router.push({ pathname: "/legal", params: { tab: "privacy" } } as any),
     },
     {
-      label: "Trung tâm trợ giúp & Báo lỗi",
-      detail: "Liên hệ hỗ trợ: support@frfs.vn",
+      label: "Trợ giúp & Báo lỗi",
+      onPress: () =>
+        Alert.alert(
+          "Trợ giúp & Báo lỗi",
+          "Gặp lỗi hoặc cần hỗ trợ? Hãy chụp màn hình và gửi trực tiếp cho nhóm phát triển FRFS, kèm mô tả bạn đang làm gì khi lỗi xảy ra.",
+        ),
     },
   ];
 
@@ -53,6 +57,9 @@ export default function InfoSettingsScreen() {
           </View>
           <Text style={styles.appName}>FRFS - Food Review</Text>
           <Text style={styles.version}>Phiên bản v1.0.0</Text>
+          <Text style={styles.about}>
+            Nền tảng khám phá & đánh giá ẩm thực địa phương Quy Nhơn.
+          </Text>
         </View>
 
         <View style={styles.listBox}>
@@ -63,7 +70,7 @@ export default function InfoSettingsScreen() {
                 styles.infoRow,
                 idx < infoRows.length - 1 && styles.divider,
               ]}
-              onPress={() => Alert.alert(item.label, item.detail)}
+              onPress={item.onPress}
             >
               <Text style={styles.infoLabel}>{item.label}</Text>
               <Ionicons name="chevron-forward" size={18} color="#888" />
@@ -108,6 +115,7 @@ const styles = StyleSheet.create({
   },
   appName: { fontSize: 18, fontWeight: "800", color: "#1A1A1A" },
   version: { fontSize: 13, color: "#198762", fontWeight: "600", marginTop: 4 },
+  about: { fontSize: 13, color: "#555", marginTop: 8, textAlign: "center" },
   listBox: {
     backgroundColor: "#F6F8F7",
     borderRadius: 16,

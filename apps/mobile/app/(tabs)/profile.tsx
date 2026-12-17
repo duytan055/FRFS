@@ -426,24 +426,23 @@ export default function ProfileScreen() {
         <Text style={styles.sectionLabel}>Tiện ích & Hỗ trợ</Text>
         <View style={styles.menuBox}>
           {[
-            {
-              icon: "location-outline",
-              label: "Khu vực mặc định",
-              value: "Quy Nhơn",
-            },
+            // "Khu vực mặc định" tạm ẩn: app hiện chỉ phục vụ Quy Nhơn
             {
               icon: "help-circle-outline",
               label: "Hướng dẫn sử dụng FRFS",
               value: "",
+              route: "/guide",
             },
             {
               icon: "shield-checkmark-outline",
               label: "Điều khoản & Chính sách",
               value: "",
+              route: "/legal",
             },
           ].map((item, idx, arr) => (
             <TouchableOpacity
               key={item.label}
+              onPress={() => router.push(item.route as any)}
               style={[
                 styles.menuRow,
                 idx < arr.length - 1 && styles.menuDivider,
