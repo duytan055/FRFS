@@ -10,7 +10,13 @@ import {
   Pressable,
   ActivityIndicator,
   Alert,
+  Platform,
+  Modal,
 } from "react-native";
+import DateTimePicker, {
+  DateTimePickerAndroid,
+  type DateTimePickerEvent,
+} from "@react-native-community/datetimepicker";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -118,6 +124,19 @@ const parseDobToIso = (dobText: string): string | undefined => {
   return `${fullYearStr}-${mm}-${dd}`;
 };
 
+const pad2 = (n: number) => String(n).padStart(2, "0");
+const formatDob = (d: Date) =>
+  `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()}`;
+const MIN_DOB = new Date(1900, 0, 1);
+
+// Ngày đang nhập (nếu hợp lệ) để mở lịch đúng ngày đó, không thì mặc định 01/01/2000
+const dobToDate = (dobText: string): Date => {
+  const iso = parseDobToIso(dobText);
+  if (!iso) return new Date(2000, 0, 1);
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d);
+};
+
 const mapGenderToDb = (g: "Nam" | "Nữ" | null): string | undefined => {
   if (g === "Nam") return "male";
   if (g === "Nữ") return "female";
@@ -173,8 +192,29 @@ export default function OnboardingScreen() {
     }).start();
   };
 
+  const [iosPickerOpen, setIosPickerOpen] = useState(false);
+
+  const openDobPicker = () => {
+    if (submitting) return;
+    const onChange = (event: DateTimePickerEvent, date?: Date) => {
+      if (event.type === "set" && date) setDob(formatDob(date));
+    };
+    if (Platform.OS === "android") {
+      DateTimePickerAndroid.open({
+        value: dobToDate(dob),
+        mode: "date",
+        maximumDate: new Date(),
+        minimumDate: MIN_DOB,
+        onChange,
+      });
+    } else {
+      setIosPickerOpen(true);
+    }
+  };
+
+  // Nhập tay: tự chèn dấu "/" → DD/MM/YYYY
   const handleDobChange = (text: string) => {
-    const digits = text.replace(/\D/g, "").slice(0, 6);
+    const digits = text.replace(/\D/g, "").slice(0, 8);
     if (digits.length <= 2) setDob(digits);
     else if (digits.length <= 4)
       setDob(`${digits.slice(0, 2)}/${digits.slice(2)}`);
@@ -250,7 +290,7 @@ export default function OnboardingScreen() {
     if (dob && !isoDob) {
       Alert.alert(
         "Thông báo",
-        "Ngày sinh không hợp lệ hoặc chưa đúng định dạng DD/MM/YY.",
+        "Ngày sinh không hợp lệ hoặc chưa đúng định dạng DD/MM/YYYY.",
       );
       return;
     }
@@ -369,15 +409,55 @@ export default function OnboardingScreen() {
                 <View style={styles.dateBox}>
                   <TextInput
                     style={styles.dateInput}
-                    placeholder="DD/MM/YY"
+                    placeholder="DD/MM/YYYY"
                     placeholderTextColor="#999"
                     keyboardType="number-pad"
+                    maxLength={10}
                     value={dob}
                     onChangeText={handleDobChange}
                     editable={!submitting}
                   />
-                  <Ionicons name="calendar" size={20} color="#D9534F" />
+                  <TouchableOpacity
+                    onPress={openDobPicker}
+                    disabled={submitting}
+                    hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                    accessibilityLabel="Chọn ngày sinh"
+                  >
+                    <Ionicons name="calendar" size={20} color="#D9534F" />
+                  </TouchableOpacity>
                 </View>
+                {Platform.OS === "ios" && (
+                  <Modal
+                    transparent
+                    animationType="fade"
+                    visible={iosPickerOpen}
+                    onRequestClose={() => setIosPickerOpen(false)}
+                  >
+                    <Pressable
+                      style={styles.pickerBackdrop}
+                      onPress={() => setIosPickerOpen(false)}
+                    >
+                      <View style={styles.pickerSheet}>
+                        <DateTimePicker
+                          value={dobToDate(dob)}
+                          mode="date"
+                          display="inline"
+                          maximumDate={new Date()}
+                          minimumDate={MIN_DOB}
+                          onChange={(_e, date) => {
+                            if (date) setDob(formatDob(date));
+                          }}
+                        />
+                        <TouchableOpacity
+                          style={styles.pickerDone}
+                          onPress={() => setIosPickerOpen(false)}
+                        >
+                          <Text style={styles.pickerDoneText}>Xong</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </Pressable>
+                  </Modal>
+                )}
               </View>
 
               <View style={{ flex: 1 }}>
@@ -506,6 +586,24 @@ export default function OnboardingScreen() {
 }
 
 const styles = StyleSheet.create({
+  pickerBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.35)",
+    justifyContent: "flex-end",
+  },
+  pickerSheet: {
+    backgroundColor: "#FFFFFF",
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingBottom: 24,
+    paddingTop: 8,
+  },
+  pickerDone: {
+    alignSelf: "flex-end",
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+  },
+  pickerDoneText: { color: "#198762", fontSize: 16, fontWeight: "700" },
   container: {
     flex: 1,
     backgroundColor: "#FAF7EE",

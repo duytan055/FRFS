@@ -243,6 +243,14 @@ export default function LoginScreen() {
             <Text style={styles.footerLink}>Đăng ký tại đây</Text>
           </TouchableOpacity>
         </View>
+
+        {/* Điều khoản đã được chấp nhận lúc đăng ký; ở đây chỉ nhắc lại */}
+        <Text style={styles.termsNote}>
+          Bằng việc đăng nhập, bạn đồng ý với{" "}
+          <Text style={styles.termsLink}>Điều khoản dịch vụ</Text> và{" "}
+          <Text style={styles.termsLink}>Chính sách quyền riêng tư</Text> của
+          FRFS.
+        </Text>
       </ScrollView>
     </View>
   );
@@ -251,6 +259,15 @@ export default function LoginScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: "#FAF7EE" },
   scroll: { flexGrow: 1, paddingBottom: 32 },
+  termsNote: {
+    fontSize: 12,
+    lineHeight: 18,
+    color: "#777",
+    textAlign: "center",
+    paddingHorizontal: 40,
+    marginTop: 18,
+  },
+  termsLink: { color: "#198762", fontWeight: "600" },
   title: {
     fontSize: 26,
     fontWeight: "800",
