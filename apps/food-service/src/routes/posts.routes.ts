@@ -311,7 +311,8 @@ router.post(
 
       const result = await prisma.$transaction(async (tx) => {
         await tx.$queryRaw`
-          SELECT pg_advisory_xact_lock(hashtext(${reviewId}), hashtext(${userId}))
+          SELECT 1 AS locked
+          FROM pg_advisory_xact_lock(hashtext(${reviewId}), hashtext(${userId}))
         `;
 
         const key = { reviewId_userId: { reviewId, userId } };
