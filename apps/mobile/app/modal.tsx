@@ -18,6 +18,7 @@ import * as ImagePicker from "expo-image-picker";
 import { getAddressFromCoords } from "../src/services/mapServices";
 import {
   uploadPostImage,
+  deleteUploadedPostImage,
   createFoodPost,
   PostImageSource,
   PostImageValidationError,
@@ -76,7 +77,7 @@ export default function UploadPostModal() {
   });
   const [price, setPrice] = useState("");
   const [rating, setRating] = useState(0);
-  const [image, setImage] = useState<PostImageSource | null>(null);
+  const [images, setImages] = useState<PostImageSource[]>([]);
   const [locating, setLocating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -129,6 +130,12 @@ export default function UploadPostModal() {
   };
 
   const handlePickImage = async () => {
+    const remainingSlots = 5 - images.length;
+    if (remainingSlots <= 0) {
+      Alert.alert("Đã đủ ảnh", "Mỗi bài đăng có thể có tối đa 5 ảnh.");
+      return;
+    }
+
     try {
       const { status } =
         await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -139,20 +146,25 @@ export default function UploadPostModal() {
 
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images"],
-        allowsEditing: true,
-        aspect: [4, 3],
+        allowsMultipleSelection: true,
+        selectionLimit: remainingSlots,
         quality: 0.8,
       });
 
-      const asset = result.assets?.[0];
-      if (!result.canceled && asset?.uri) {
-        validatePostImage(asset);
-        setImage({
-          uri: asset.uri,
-          fileName: asset.fileName,
-          mimeType: asset.mimeType,
-          fileSize: asset.fileSize,
+      if (!result.canceled && result.assets?.length) {
+        const selectedImages = result.assets.map((asset) => {
+          const image = {
+            uri: asset.uri,
+            fileName: asset.fileName,
+            mimeType: asset.mimeType,
+            fileSize: asset.fileSize,
+          };
+          validatePostImage(image);
+          return image;
         });
+        setImages((current) =>
+          [...current, ...selectedImages].slice(0, 5),
+        );
       }
     } catch (error) {
       Alert.alert(
@@ -187,7 +199,7 @@ export default function UploadPostModal() {
       return;
     }
 
-    if (!image) {
+    if (images.length === 0) {
       Alert.alert("Thiếu ảnh", "Vui lòng chọn ảnh món ăn trước khi đăng tải.");
       return;
     }
@@ -195,14 +207,32 @@ export default function UploadPostModal() {
     try {
       setSubmitting(true);
 
-      let imageUrl: string;
+      const imageUrls: string[] = [];
       try {
-        imageUrl = await uploadPostImage(image);
+        for (const image of images) {
+          imageUrls.push(await uploadPostImage(image));
+        }
       } catch (error: any) {
         if (isAccountLockedError(error)) return;
+        const cleanupFailures: unknown[] = [];
+        for (const imageUrl of imageUrls) {
+          try {
+            await deleteUploadedPostImage(imageUrl);
+          } catch (cleanupError) {
+            cleanupFailures.push(cleanupError);
+          }
+        }
+        if (cleanupFailures.length > 0) {
+          console.error(
+            "Không thể xóa một số ảnh đã tải lên trước khi xảy ra lỗi.",
+            cleanupFailures,
+          );
+        }
         Alert.alert(
           "Tải ảnh chưa thành công",
-          "Không thể tải ảnh lên lúc này. Vui lòng kiểm tra kết nối mạng và thử lại.",
+          cleanupFailures.length > 0
+            ? "Không thể tải ảnh lên lúc này. Một số ảnh tải dở có thể chưa được xóa. Vui lòng kiểm tra kết nối mạng và thử lại."
+            : "Không thể tải ảnh lên lúc này. Vui lòng kiểm tra kết nối mạng và thử lại.",
           [
             { text: "Để sau", style: "cancel" },
             { text: "Thử lại", onPress: () => void handleSubmit() },
@@ -215,7 +245,8 @@ export default function UploadPostModal() {
         name: name.trim(),
         category,
         caption: review.trim(),
-        imageUrl,
+        imageUrl: imageUrls[0],
+        imageUrls,
         latitude: coords.lat,
         longitude: coords.lng,
         address:
@@ -361,27 +392,64 @@ export default function UploadPostModal() {
 
         <View style={styles.photoHeader}>
           <Text style={styles.photoLabel}>Tải ảnh lên</Text>
-          <TouchableOpacity style={styles.photoIcon} onPress={handlePickImage}>
+          <TouchableOpacity
+            style={styles.photoIcon}
+            onPress={handlePickImage}
+            disabled={submitting || images.length >= 5}
+          >
             <Ionicons name="image-outline" size={22} color="#1A1A1A" />
           </TouchableOpacity>
         </View>
+        <Text style={styles.photoHint}>
+          Chọn tối đa 5 ảnh ({images.length}/5)
+        </Text>
 
-        <TouchableOpacity
-          style={styles.photoDropzone}
-          activeOpacity={0.8}
-          onPress={handlePickImage}
-        >
-          {image ? (
-            <Image source={{ uri: image.uri }} style={styles.previewImage} />
-          ) : (
-            <>
+        {images.length > 0 ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.photoPreviewList}
+          >
+            {images.map((image, index) => (
+              <View key={`${image.uri}-${index}`} style={styles.photoPreview}>
+                <Image source={{ uri: image.uri }} style={styles.previewImage} />
+                <TouchableOpacity
+                  accessibilityLabel="Xóa ảnh đã chọn"
+                  style={styles.removePhotoBtn}
+                  onPress={() =>
+                    setImages((current) =>
+                      current.filter((_, itemIndex) => itemIndex !== index),
+                    )
+                  }
+                  disabled={submitting}
+                >
+                  <Ionicons name="close" size={16} color="#FFFFFF" />
+                </TouchableOpacity>
+              </View>
+            ))}
+            {images.length < 5 && (
+              <TouchableOpacity
+                style={styles.addPhotoBtn}
+                activeOpacity={0.8}
+                onPress={handlePickImage}
+                disabled={submitting}
+              >
+                <Ionicons name="add" size={30} color="#198762" />
+              </TouchableOpacity>
+            )}
+          </ScrollView>
+        ) : (
+          <TouchableOpacity
+            style={styles.photoDropzone}
+            activeOpacity={0.8}
+            onPress={handlePickImage}
+          >
               <Ionicons name="camera-outline" size={34} color="#888" />
               <Text style={{ color: "#777", marginTop: 6, fontSize: 13 }}>
-                Chạm để chọn ảnh món ăn
+                Chạm để chọn tối đa 5 ảnh
               </Text>
-            </>
-          )}
-        </TouchableOpacity>
+          </TouchableOpacity>
+        )}
 
         <Text style={styles.ratingLabel}>Đánh giá sao (1 - 5 sao)</Text>
         <View style={styles.starBar}>
@@ -505,6 +573,13 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   photoLabel: { fontSize: 15, fontWeight: "700", color: "#1A1A1A" },
+  photoHint: {
+    color: "#777",
+    fontSize: 12,
+    textAlign: "center",
+    marginTop: -6,
+    marginBottom: 8,
+  },
   photoIcon: {
     width: 34,
     height: 34,
@@ -523,8 +598,30 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   previewImage: {
-    width: "100%",
-    height: "100%",
+    width: 96,
+    height: 96,
+    borderRadius: 10,
+  },
+  photoPreviewList: { gap: 10, paddingVertical: 2, marginBottom: 14 },
+  photoPreview: { position: "relative" },
+  removePhotoBtn: {
+    position: "absolute",
+    top: 4,
+    right: 4,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: "rgba(0,0,0,0.65)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  addPhotoBtn: {
+    width: 96,
+    height: 96,
+    borderRadius: 10,
+    backgroundColor: "#E6F4EF",
+    justifyContent: "center",
+    alignItems: "center",
   },
   ratingLabel: {
     fontSize: 13,

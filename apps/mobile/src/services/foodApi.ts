@@ -36,7 +36,8 @@ export interface FoodPostPayload {
   name: string;
   category?: string;
   caption?: string;
-  imageUrl: string;
+  imageUrl?: string;
+  imageUrls?: string[];
   latitude: number;
   longitude: number;
   address?: string;
@@ -52,6 +53,7 @@ export interface FoodPostItem {
   category?: string | null;
   caption?: string | null;
   imageUrl: string;
+  imageUrls?: string[];
   latitude: number;
   longitude: number;
   address: string;
@@ -418,6 +420,18 @@ export async function uploadPostImage(
 
     xhr.send(formData as any);
   });
+}
+
+export async function deleteUploadedPostImage(imageUrl: string): Promise<void> {
+  const res = await fetch(`${API_BASE_URL}/media`, {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ imageUrl }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json?.success === false) {
+    throw new Error(json?.message || "Không thể xóa ảnh đã tải lên.");
+  }
 }
 
 export async function createFoodPost(

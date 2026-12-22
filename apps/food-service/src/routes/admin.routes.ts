@@ -300,7 +300,9 @@ router.delete("/posts/:id", async (req: AuthRequest, res: Response) => {
   try {
     const post = await prisma.foodPost.findUnique({
       where: { id: String(req.params.id) },
-      include: { reviews: { select: { imageUrl: true } } },
+      include: {
+        reviews: { select: { imageUrl: true } },
+      },
     });
     if (!post) {
       res
@@ -309,7 +311,9 @@ router.delete("/posts/:id", async (req: AuthRequest, res: Response) => {
       return;
     }
 
-    await deleteImageFromMediaService(post.imageUrl);
+    for (const imageUrl of new Set([post.imageUrl, ...post.imageUrls])) {
+      await deleteImageFromMediaService(imageUrl);
+    }
     for (const review of post.reviews) {
       await deleteImageFromMediaService(review.imageUrl);
     }

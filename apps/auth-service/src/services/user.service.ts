@@ -1,6 +1,11 @@
-import bcrypt from "bcryptjs";
 import { prisma } from "../config/db";
 import cloudinary from "../config/cloudinary";
+import { redis } from "../config/redis";
+import {
+  hashPassword,
+  validatePassword,
+  verifyPassword,
+} from "../utils/password";
 
 const fallbackFullName = (email?: string) =>
   email ? email.split("@")[0] : "Người dùng mới";
@@ -190,6 +195,7 @@ export const changePassword = async (
   oldPassword: string,
   newPassword: string,
 ) => {
+  validatePassword(newPassword, "Mật khẩu mới");
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user) throw new Error("Không tìm thấy người dùng");
   if (!user.passwordHash) {
@@ -198,14 +204,20 @@ export const changePassword = async (
     );
   }
 
-  const isMatch = await bcrypt.compare(oldPassword, user.passwordHash);
+  const isMatch = await verifyPassword(oldPassword, user.passwordHash);
   if (!isMatch) throw new Error("Mật khẩu hiện tại không đúng");
 
-  const newHash = await bcrypt.hash(newPassword, 10);
+  const newHash = await hashPassword(newPassword);
   await prisma.user.update({
     where: { id: userId },
     data: { passwordHash: newHash },
   });
+  if (user.email) {
+    await redis.del(
+      `auth:login:attempts:${user.email.trim().toLowerCase()}`,
+      `auth:login:lock:${user.email.trim().toLowerCase()}`,
+    );
+  }
 };
 
 export const toggleTwoFactor = async (userId: string, enabled: boolean) => {

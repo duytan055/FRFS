@@ -15,21 +15,13 @@ import { Ionicons, FontAwesome } from "@expo/vector-icons";
 import AuthHeader from "../../src/components/auth/AuthHeader";
 import { authApi } from "../../src/services/auth.service";
 import { signInWithGoogle } from "../../src/services/socialAuth.service";
-
-const PASSWORD_MIN_LENGTH = 8;
-const HAS_UPPERCASE = /[A-Z]/;
-const HAS_SPECIAL_CHAR = /[!@#$%^&*(),.?":{}|<>_\-+=/\\[\]~`]/;
-
-const getPasswordFormatError = (value: string): string => {
-  if (!value) return "";
-  const missing: string[] = [];
-  if (value.length < PASSWORD_MIN_LENGTH) missing.push("ít nhất 8 ký tự");
-  if (!HAS_UPPERCASE.test(value)) missing.push("1 chữ viết hoa");
-  if (!HAS_SPECIAL_CHAR.test(value)) missing.push("1 ký tự đặc biệt");
-
-  if (missing.length === 0) return "";
-  return `Mật khẩu cần có ${missing.join(", ")}.`;
-};
+import {
+  EMAIL_MAX_LENGTH,
+  EMAIL_MIN_LENGTH,
+  getPasswordLengthError,
+  isValidEmail,
+  PASSWORD_MAX_LENGTH,
+} from "../../src/utils/authValidation";
 
 export default function RegisterScreen() {
   const router = useRouter();
@@ -53,7 +45,7 @@ export default function RegisterScreen() {
 
   const handlePasswordChange = (text: string) => {
     setPassword(text);
-    setPasswordError(getPasswordFormatError(text));
+    setPasswordError(text ? getPasswordLengthError(text) || "" : "");
   };
 
   const handleRegister = async () => {
@@ -69,10 +61,13 @@ export default function RegisterScreen() {
       ]);
       return;
     }
-    if (trimmedEmail.length < 6 || trimmedEmail.length > 100) {
+    if (
+      trimmedEmail.length < EMAIL_MIN_LENGTH ||
+      trimmedEmail.length > EMAIL_MAX_LENGTH
+    ) {
       Alert.alert(
         "Thông báo",
-        "Vui lòng nhập email từ 6 đến 100 ký tự.",
+        `Email phải có từ ${EMAIL_MIN_LENGTH} đến ${EMAIL_MAX_LENGTH} ký tự.`,
         [
           {
             text: "OK",
@@ -82,7 +77,7 @@ export default function RegisterScreen() {
       );
       return;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+    if (!isValidEmail(trimmedEmail)) {
       Alert.alert("Thông báo", "Vui lòng nhập địa chỉ email hợp lệ.", [
         {
           text: "OK",
@@ -110,7 +105,7 @@ export default function RegisterScreen() {
       return;
     }
 
-    const passErr = getPasswordFormatError(password);
+    const passErr = getPasswordLengthError(password);
     if (passErr) {
       setPasswordError(passErr);
       passwordRef.current?.focus();
@@ -222,7 +217,7 @@ export default function RegisterScreen() {
             ref={emailRef}
             keyboardType="email-address"
             autoCapitalize="none"
-            maxLength={100}
+            maxLength={EMAIL_MAX_LENGTH}
             value={email}
             onChangeText={setEmail}
             editable={!isBusy}
@@ -232,10 +227,10 @@ export default function RegisterScreen() {
             <TextInput
               ref={passwordRef}
               style={styles.passInput}
-              placeholder="Mật khẩu"
+              placeholder="Mật khẩu (8–100 ký tự)"
               placeholderTextColor="#999"
               secureTextEntry={!showPass}
-              maxLength={50}
+              maxLength={PASSWORD_MAX_LENGTH}
               value={password}
               onChangeText={handlePasswordChange}
               editable={!isBusy}
@@ -262,7 +257,7 @@ export default function RegisterScreen() {
               placeholder="Xác nhận mật khẩu"
               placeholderTextColor="#999"
               secureTextEntry={!showConfirmPass}
-              maxLength={50}
+              maxLength={PASSWORD_MAX_LENGTH}
               value={confirmPass}
               onChangeText={setConfirmPass}
               editable={!isBusy}

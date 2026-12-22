@@ -299,6 +299,9 @@ export default function ProfileScreen() {
           ) : posts.length > 0 ? (
             posts.map((post, index) => {
               const dateLabel = formatPostDate(post.createdAt);
+              const photoCount =
+                post.imageUrls?.filter(Boolean).length ||
+                (post.imageUrl ? 1 : 0);
               return (
                 <View
                   key={post.id}
@@ -344,6 +347,11 @@ export default function ProfileScreen() {
                     </View>
                     {post.category ? (
                       <Text style={styles.postCategory}>{post.category}</Text>
+                    ) : null}
+                    {photoCount > 1 ? (
+                      <Text style={styles.postPhotoCount}>
+                        + {photoCount} ảnh
+                      </Text>
                     ) : null}
                     {post.moderationStatus === "PENDING" ? (
                       <Text style={[styles.modBadge, styles.modPending]}>
@@ -578,6 +586,12 @@ const styles = StyleSheet.create({
   postName: { fontSize: 15, fontWeight: "700", color: "#1A1A1A", flex: 1 },
   postDate: { fontSize: 11, color: "#888" },
   postCategory: { fontSize: 12, color: "#666", marginVertical: 3 },
+  postPhotoCount: {
+    fontSize: 12,
+    color: "#198762",
+    fontWeight: "600",
+    marginTop: 3,
+  },
   modBadge: {
     alignSelf: "flex-start",
     fontSize: 11,

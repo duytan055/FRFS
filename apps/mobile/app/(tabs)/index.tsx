@@ -15,6 +15,7 @@ import {
   Modal,
   Pressable,
   ScrollView,
+  Alert,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
@@ -329,6 +330,7 @@ export default function HomeScreen() {
         setActiveSearchLabel(`Tìm kiếm: "${trimmed}"`);
         setSelectedPlace(null);
         setFocusLocation(null);
+        Alert.alert("Thông báo", "Không tìm thấy món ăn bạn tìm!");
       }
     },
     [triggerHighlightForPlace],

@@ -15,8 +15,13 @@ import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { profileAuthApi } from "../../src/services/auth.service";
 import { isAccountLockedError } from "../../src/services/api";
+import {
+  getPasswordLengthError,
+  PASSWORD_MAX_LENGTH,
+} from "../../src/utils/authValidation";
 
 const RESEND_COOLDOWN_SECONDS = 60;
+const OTP_MAX_FAILED_ATTEMPTS = 5;
 
 export default function ChangePasswordScreen() {
   const router = useRouter();
@@ -31,6 +36,10 @@ export default function ChangePasswordScreen() {
 
   const [loading, setLoading] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(0);
+  const [attemptsRemaining, setAttemptsRemaining] = useState(
+    OTP_MAX_FAILED_ATTEMPTS,
+  );
+  const [lockSecondsLeft, setLockSecondsLeft] = useState(0);
 
   useEffect(() => {
     if (secondsLeft <= 0) return;
@@ -40,12 +49,24 @@ export default function ChangePasswordScreen() {
     return () => clearInterval(timer);
   }, [secondsLeft]);
 
+  useEffect(() => {
+    if (lockSecondsLeft <= 0) return;
+    const timer = setInterval(() => {
+      setLockSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [lockSecondsLeft]);
+
   const getErrMsg = (error: any, fallback: string) =>
     error?.response?.data?.message || error?.message || fallback;
 
   const validatePasswords = (): boolean => {
-    if (newPassword.length < 6) {
-      Alert.alert("Thông báo", "Mật khẩu mới phải có ít nhất 6 ký tự.");
+    const passwordError = getPasswordLengthError(
+      newPassword,
+      "Mật khẩu mới",
+    );
+    if (passwordError) {
+      Alert.alert("Thông báo", passwordError);
       return false;
     }
     if (newPassword !== confirmPassword) {
@@ -66,6 +87,9 @@ export default function ChangePasswordScreen() {
       setTargetEmail(payload?.email || "");
       setOtpRequired(true);
       setSecondsLeft(RESEND_COOLDOWN_SECONDS);
+      if (attemptsRemaining === 0) {
+        setAttemptsRemaining(OTP_MAX_FAILED_ATTEMPTS);
+      }
 
       if (showSuccessAlert) {
         Alert.alert(
@@ -76,6 +100,12 @@ export default function ChangePasswordScreen() {
       }
     } catch (error: any) {
       if (isAccountLockedError(error)) return;
+      if (error?.response?.data?.code === "OTP_TEMPORARILY_LOCKED") {
+        setAttemptsRemaining(0);
+        setLockSecondsLeft(
+          Math.max(0, Number(error.response?.data?.retryAfterSeconds) || 0),
+        );
+      }
       Alert.alert("Lỗi", getErrMsg(error, "Không thể gửi mã OTP lúc này."));
     } finally {
       setLoading(false);
@@ -105,6 +135,16 @@ export default function ChangePasswordScreen() {
       ]);
     } catch (error: any) {
       if (isAccountLockedError(error)) return;
+      const remaining = Number(error.response?.data?.attemptsRemaining);
+      if (Number.isInteger(remaining) && remaining >= 0) {
+        setAttemptsRemaining(remaining);
+      }
+      if (error.response?.data?.code === "OTP_TEMPORARILY_LOCKED") {
+        setAttemptsRemaining(0);
+        setLockSecondsLeft(
+          Math.max(0, Number(error.response?.data?.retryAfterSeconds) || 0),
+        );
+      }
       Alert.alert(
         "Đổi mật khẩu thất bại",
         getErrMsg(error, "Mã OTP không chính xác hoặc đã hết hạn."),
@@ -115,7 +155,7 @@ export default function ChangePasswordScreen() {
   };
 
   const handleResendOtp = async () => {
-    if (secondsLeft > 0 || loading) return;
+    if (secondsLeft > 0 || lockSecondsLeft > 0 || loading) return;
     await sendPasswordOtp(true);
   };
 
@@ -135,15 +175,16 @@ export default function ChangePasswordScreen() {
             ? targetEmail
               ? `Nhập mã OTP 6 số đã gửi tới ${targetEmail} để xác nhận đổi mật khẩu.`
               : "Nhập mã OTP 6 số đã gửi tới email hiện tại để xác nhận đổi mật khẩu."
-            : "Nhập mật khẩu mới trước, sau khi nhấn xác nhận hệ thống sẽ gửi mã OTP về email để hoàn tất."}
+            : "Mật khẩu mới cần từ 8 đến 100 ký tự. Sau khi xác nhận, hệ thống sẽ gửi OTP về email."}
         </Text>
 
         <View style={styles.form}>
           <TextInput
             style={styles.input}
-            placeholder="Mật khẩu mới (tối thiểu 6 ký tự)"
+            placeholder="Mật khẩu mới (8–100 ký tự)"
             placeholderTextColor="#999"
             secureTextEntry={!showPass}
+            maxLength={PASSWORD_MAX_LENGTH}
             value={newPassword}
             onChangeText={setNewPassword}
             editable={!loading}
@@ -155,6 +196,7 @@ export default function ChangePasswordScreen() {
               placeholder="Xác nhận mật khẩu mới"
               placeholderTextColor="#999"
               secureTextEntry={!showPass}
+              maxLength={PASSWORD_MAX_LENGTH}
               value={confirmPassword}
               onChangeText={setConfirmPassword}
               editable={!loading}
@@ -184,20 +226,30 @@ export default function ChangePasswordScreen() {
                 }
                 editable={!loading}
               />
+              <Text style={styles.attemptsText}>
+                {attemptsRemaining > 0
+                  ? `Còn ${attemptsRemaining}/${OTP_MAX_FAILED_ATTEMPTS} lần nhập sai trước khi OTP tạm khóa 15 phút.`
+                  : lockSecondsLeft > 0
+                    ? `OTP đang tạm khóa, thử lại sau ${lockSecondsLeft} giây.`
+                    : "Đã hết lượt thử OTP. Vui lòng gửi mã mới."}
+              </Text>
 
               <TouchableOpacity
                 style={[
                   styles.resendBtn,
-                  (secondsLeft > 0 || loading) && styles.btnDisabled,
+                  (secondsLeft > 0 || lockSecondsLeft > 0 || loading) &&
+                    styles.btnDisabled,
                 ]}
                 onPress={handleResendOtp}
-                disabled={secondsLeft > 0 || loading}
+                disabled={secondsLeft > 0 || lockSecondsLeft > 0 || loading}
                 activeOpacity={0.85}
               >
                 <Text style={styles.resendBtnText}>
-                  {secondsLeft > 0
-                    ? `Gửi lại mã OTP sau ${secondsLeft}s`
-                    : "Gửi lại mã OTP"}
+                  {lockSecondsLeft > 0
+                    ? `OTP tạm khóa ${lockSecondsLeft}s`
+                    : secondsLeft > 0
+                      ? `Gửi lại mã OTP sau ${secondsLeft}s`
+                      : "Gửi lại mã OTP"}
                 </Text>
               </TouchableOpacity>
             </>
@@ -287,6 +339,11 @@ const styles = StyleSheet.create({
     letterSpacing: 6,
     color: "#1A1A1A",
     marginBottom: 10,
+  },
+  attemptsText: {
+    color: "#A33A2B",
+    fontSize: 12,
+    marginBottom: 8,
   },
   resendBtn: {
     alignSelf: "center",

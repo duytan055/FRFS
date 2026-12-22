@@ -248,7 +248,18 @@ function PostReviews({ post, onBack }: { post: FoodPost; onBack: () => void }) {
         ‹ Quay lại danh sách
       </button>
       <div className="card post-header">
-        <ZoomImage src={post.imageUrl} alt={post.name} />
+        <div className="post-photo-gallery">
+          {(post.imageUrls?.filter(Boolean).length
+            ? post.imageUrls.filter(Boolean)
+            : [post.imageUrl]
+          ).map((imageUrl, index) => (
+            <ZoomImage
+              key={`${imageUrl}-${index}`}
+              src={imageUrl}
+              alt={`${post.name} - ảnh ${index + 1}`}
+            />
+          ))}
+        </div>
         <div>
           <h2>{post.name}</h2>
           <div className="muted">

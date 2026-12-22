@@ -14,8 +14,13 @@ import {
 import { useRouter } from "expo-router";
 import { profileAuthApi } from "../../src/services/auth.service";
 import { isAccountLockedError } from "../../src/services/api";
+import {
+  EMAIL_MAX_LENGTH,
+  isValidEmail,
+} from "../../src/utils/authValidation";
 
 const RESEND_COOLDOWN_SECONDS = 60;
+const OTP_MAX_FAILED_ATTEMPTS = 5;
 
 export default function ChangeEmailScreen() {
   const router = useRouter();
@@ -27,6 +32,10 @@ export default function ChangeEmailScreen() {
 
   const [loading, setLoading] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(0);
+  const [attemptsRemaining, setAttemptsRemaining] = useState(
+    OTP_MAX_FAILED_ATTEMPTS,
+  );
+  const [lockSecondsLeft, setLockSecondsLeft] = useState(0);
 
   useEffect(() => {
     if (secondsLeft <= 0) return;
@@ -36,16 +45,24 @@ export default function ChangeEmailScreen() {
     return () => clearInterval(timer);
   }, [secondsLeft]);
 
+  useEffect(() => {
+    if (lockSecondsLeft <= 0) return;
+    const timer = setInterval(() => {
+      setLockSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [lockSecondsLeft]);
+
   const getErrMsg = (error: any, fallback: string) =>
     error?.response?.data?.message || error?.message || fallback;
 
   const handleRequestOtp = async () => {
     const normalized = newEmail.trim().toLowerCase();
-    if (!normalized || !normalized.includes("@")) {
+    if (!isValidEmail(normalized)) {
       Alert.alert("Thông báo", "Vui lòng nhập địa chỉ email mới hợp lệ.");
       return;
     }
-    if (secondsLeft > 0 || loading) return;
+    if (secondsLeft > 0 || lockSecondsLeft > 0 || loading) return;
 
     try {
       setLoading(true);
@@ -55,6 +72,9 @@ export default function ChangeEmailScreen() {
       setOtp("");
       setOtpSent(true);
       setSecondsLeft(RESEND_COOLDOWN_SECONDS);
+      if (attemptsRemaining === 0) {
+        setAttemptsRemaining(OTP_MAX_FAILED_ATTEMPTS);
+      }
       Alert.alert(
         "Đã gửi OTP",
         res?.message ||
@@ -62,6 +82,12 @@ export default function ChangeEmailScreen() {
       );
     } catch (error: any) {
       if (isAccountLockedError(error)) return;
+      if (error?.response?.data?.code === "OTP_TEMPORARILY_LOCKED") {
+        setAttemptsRemaining(0);
+        setLockSecondsLeft(
+          Math.max(0, Number(error.response?.data?.retryAfterSeconds) || 0),
+        );
+      }
       Alert.alert("Lỗi", getErrMsg(error, "Không thể gửi mã OTP lúc này."));
     } finally {
       setLoading(false);
@@ -70,7 +96,7 @@ export default function ChangeEmailScreen() {
 
   const handleConfirmChangeEmail = async () => {
     const target = (verifiedEmail || newEmail).trim().toLowerCase();
-    if (!target || !target.includes("@")) {
+    if (!isValidEmail(target)) {
       Alert.alert("Thông báo", "Vui lòng nhập email mới hợp lệ.");
       return;
     }
@@ -91,6 +117,16 @@ export default function ChangeEmailScreen() {
       ]);
     } catch (error: any) {
       if (isAccountLockedError(error)) return;
+      const remaining = Number(error.response?.data?.attemptsRemaining);
+      if (Number.isInteger(remaining) && remaining >= 0) {
+        setAttemptsRemaining(remaining);
+      }
+      if (error.response?.data?.code === "OTP_TEMPORARILY_LOCKED") {
+        setAttemptsRemaining(0);
+        setLockSecondsLeft(
+          Math.max(0, Number(error.response?.data?.retryAfterSeconds) || 0),
+        );
+      }
       Alert.alert(
         "Cập nhật thất bại",
         getErrMsg(error, "Mã OTP không chính xác hoặc đã hết hạn."),
@@ -100,7 +136,7 @@ export default function ChangeEmailScreen() {
     }
   };
 
-  const canSendOtp = secondsLeft <= 0 && !loading;
+  const canSendOtp = secondsLeft <= 0 && lockSecondsLeft <= 0 && !loading;
 
   return (
     <KeyboardAvoidingView
@@ -122,6 +158,7 @@ export default function ChangeEmailScreen() {
             placeholderTextColor="#999"
             keyboardType="email-address"
             autoCapitalize="none"
+            maxLength={EMAIL_MAX_LENGTH}
             value={newEmail}
             onChangeText={(text) => {
               setNewEmail(text);
@@ -146,11 +183,13 @@ export default function ChangeEmailScreen() {
               <ActivityIndicator color="#1A1A1A" size="small" />
             ) : (
               <Text style={styles.secondaryBtnText}>
-                {secondsLeft > 0
-                  ? `Gửi lại sau ${secondsLeft}s`
-                  : otpSent
-                    ? "Gửi lại OTP tới email mới"
-                    : "Gửi mã OTP"}
+                {lockSecondsLeft > 0
+                  ? `OTP tạm khóa ${lockSecondsLeft}s`
+                  : secondsLeft > 0
+                    ? `Gửi lại sau ${secondsLeft}s`
+                    : otpSent
+                      ? "Gửi lại OTP tới email mới"
+                      : "Gửi mã OTP"}
               </Text>
             )}
           </TouchableOpacity>
@@ -171,6 +210,13 @@ export default function ChangeEmailScreen() {
                 }
                 editable={!loading}
               />
+              <Text style={styles.attemptsText}>
+                {attemptsRemaining > 0
+                  ? `Còn ${attemptsRemaining}/${OTP_MAX_FAILED_ATTEMPTS} lần nhập sai trước khi OTP tạm khóa 15 phút.`
+                  : lockSecondsLeft > 0
+                    ? `OTP đang tạm khóa, thử lại sau ${lockSecondsLeft} giây.`
+                    : "Đã hết lượt thử OTP. Vui lòng gửi mã mới."}
+              </Text>
 
               <TouchableOpacity
                 style={[styles.blackBtn, loading && styles.btnDisabled]}
@@ -257,6 +303,12 @@ const styles = StyleSheet.create({
     letterSpacing: 6,
     color: "#1A1A1A",
     marginBottom: 14,
+  },
+  attemptsText: {
+    color: "#A33A2B",
+    fontSize: 12,
+    marginTop: 8,
+    marginBottom: 8,
   },
   blackBtn: {
     backgroundColor: "#111111",

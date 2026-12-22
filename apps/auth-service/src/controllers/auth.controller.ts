@@ -18,7 +18,13 @@ export const register = async (req: Request, res: Response): Promise<void> => {
       data: result,
     });
   } catch (error: any) {
-    res.status(400).json({ success: false, message: error.message });
+    const otpLocked = error?.code === "OTP_TEMPORARILY_LOCKED";
+    res.status(otpLocked ? 429 : 400).json({
+      success: false,
+      code: error?.code,
+      retryAfterSeconds: error?.retryAfterSeconds,
+      message: error.message,
+    });
   }
 };
 
@@ -46,6 +52,8 @@ export const verifyOtp = async (req: Request, res: Response): Promise<void> => {
     res.status(otpLocked ? 429 : 400).json({
       success: false,
       code: error?.code,
+      attemptsRemaining: error?.attemptsRemaining,
+      retryAfterSeconds: error?.retryAfterSeconds,
       message: error.message,
     });
   }
@@ -79,7 +87,13 @@ export const resendOtp = async (req: Request, res: Response): Promise<void> => {
       data: result,
     });
   } catch (error: any) {
-    res.status(400).json({ success: false, message: error.message });
+    const otpLocked = error?.code === "OTP_TEMPORARILY_LOCKED";
+    res.status(otpLocked ? 429 : 400).json({
+      success: false,
+      code: error?.code,
+      retryAfterSeconds: error?.retryAfterSeconds,
+      message: error.message,
+    });
   }
 };
 
@@ -87,9 +101,11 @@ export const login = async (req: Request, res: Response): Promise<void> => {
   try {
     const { email, password } = req.body;
     if (!email || !password) {
-      res
-        .status(400)
-        .json({ success: false, message: "Vui lòng nhập email và mật khẩu" });
+      res.status(400).json({
+        success: false,
+        code: "MISSING_CREDENTIALS",
+        message: "Vui lòng nhập đầy đủ thông tin đăng nhập",
+      });
       return;
     }
     const result = await authService.loginUser(email, password);
@@ -103,11 +119,25 @@ export const login = async (req: Request, res: Response): Promise<void> => {
       error?.code === "ACCOUNT_LOCKED" ||
       error?.message === "Tài khoản của bạn đã bị khóa";
     const invalidInput = error?.code === "INVALID_AUTH_INPUT";
-    res.status(accountLocked ? 403 : invalidInput ? 400 : 401).json({
-      success: false,
-      code: accountLocked ? "ACCOUNT_LOCKED" : undefined,
-      message: error.message,
-    });
+    const loginLocked = error?.code === "LOGIN_TEMPORARILY_LOCKED";
+    const otpLocked = error?.code === "OTP_TEMPORARILY_LOCKED";
+    res
+      .status(
+        accountLocked
+          ? 403
+          : loginLocked || otpLocked
+            ? 429
+            : invalidInput
+              ? 400
+              : 401,
+      )
+      .json({
+        success: false,
+        code: error?.code,
+        attemptsRemaining: error?.attemptsRemaining,
+        retryAfterSeconds: error?.retryAfterSeconds,
+        message: error.message,
+      });
   }
 };
 
@@ -131,7 +161,13 @@ export const requestForgotPasswordOtp = async (
       data: result,
     });
   } catch (error: any) {
-    res.status(400).json({ success: false, message: error.message });
+    const otpLocked = error?.code === "OTP_TEMPORARILY_LOCKED";
+    res.status(otpLocked ? 429 : 400).json({
+      success: false,
+      code: error?.code,
+      retryAfterSeconds: error?.retryAfterSeconds,
+      message: error.message,
+    });
   }
 };
 
@@ -159,6 +195,8 @@ export const verifyForgotPasswordOtp = async (
     res.status(otpLocked ? 429 : 400).json({
       success: false,
       code: error?.code,
+      attemptsRemaining: error?.attemptsRemaining,
+      retryAfterSeconds: error?.retryAfterSeconds,
       message: error.message,
     });
   }
@@ -211,7 +249,13 @@ export const requestChangePasswordOtp = async (
       data: result,
     });
   } catch (error: any) {
-    res.status(400).json({ success: false, message: error.message });
+    const otpLocked = error?.code === "OTP_TEMPORARILY_LOCKED";
+    res.status(otpLocked ? 429 : 400).json({
+      success: false,
+      code: error?.code,
+      retryAfterSeconds: error?.retryAfterSeconds,
+      message: error.message,
+    });
   }
 };
 
@@ -251,6 +295,8 @@ export const confirmChangePassword = async (
     res.status(otpLocked ? 429 : 400).json({
       success: false,
       code: error?.code,
+      attemptsRemaining: error?.attemptsRemaining,
+      retryAfterSeconds: error?.retryAfterSeconds,
       message: error.message,
     });
   }
@@ -284,7 +330,13 @@ export const requestChangeEmailOtp = async (
       data: result,
     });
   } catch (error: any) {
-    res.status(400).json({ success: false, message: error.message });
+    const otpLocked = error?.code === "OTP_TEMPORARILY_LOCKED";
+    res.status(otpLocked ? 429 : 400).json({
+      success: false,
+      code: error?.code,
+      retryAfterSeconds: error?.retryAfterSeconds,
+      message: error.message,
+    });
   }
 };
 
@@ -320,6 +372,8 @@ export const confirmChangeEmail = async (
     res.status(otpLocked ? 429 : 400).json({
       success: false,
       code: error?.code,
+      attemptsRemaining: error?.attemptsRemaining,
+      retryAfterSeconds: error?.retryAfterSeconds,
       message: error.message,
     });
   }

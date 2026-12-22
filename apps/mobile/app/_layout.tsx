@@ -2,8 +2,10 @@ import { useFonts } from "expo-font";
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect, useRef } from "react";
-import { AppState } from "react-native";
+import { Alert, AppState } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as Network from "expo-network";
+import { useRouter } from "expo-router";
 import "react-native-reanimated";
 
 import { useColorScheme } from "@/components/useColorScheme";
@@ -47,7 +49,60 @@ export default function RootLayout() {
 
 function RootLayoutNav() {
   const colorScheme = useColorScheme();
+  const router = useRouter();
   const checkingSession = useRef(false);
+  const offlineHandled = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+
+    const handleNetworkState = async (state: Network.NetworkState) => {
+      if (!active) return;
+      const offline =
+        state.isConnected === false || state.isInternetReachable === false;
+
+      if (!offline) {
+        offlineHandled.current = false;
+        return;
+      }
+      if (offlineHandled.current) return;
+      offlineHandled.current = true;
+
+      let hadSession = false;
+      try {
+        hadSession = Boolean(await AsyncStorage.getItem("accessToken"));
+        if (hadSession) {
+          await AsyncStorage.multiRemove(["accessToken", "user"]);
+        }
+      } catch (error) {
+        console.error("Không thể xóa phiên khi mất kết nối mạng:", error);
+      }
+
+      if (hadSession) {
+        router.replace("/(auth)/login");
+      }
+      Alert.alert(
+        "Mất kết nối mạng",
+        hadSession
+          ? "Không có kết nối Internet. Bạn đã được đăng xuất; khi mạng hoạt động lại, hãy đăng nhập lại."
+          : "Không có kết nối Internet. Vui lòng kết nối mạng để sử dụng đầy đủ ứng dụng.",
+      );
+    };
+
+    const subscription = Network.addNetworkStateListener((state) => {
+      void handleNetworkState(state);
+    });
+    void Network.getNetworkStateAsync()
+      .then(handleNetworkState)
+      .catch((error) => {
+        console.error("Không thể kiểm tra trạng thái kết nối mạng:", error);
+      });
+
+    return () => {
+      active = false;
+      subscription.remove();
+    };
+  }, [router]);
 
   useEffect(() => {
     const checkSession = async () => {

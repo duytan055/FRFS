@@ -51,6 +51,8 @@ export default function FoodDetailScreen() {
   const [avgRating, setAvgRating] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [galleryWidth, setGalleryWidth] = useState(0);
+  const [activePhotoIndex, setActivePhotoIndex] = useState(0);
 
   const [currentUserId, setCurrentUserId] = useState<string>("");
   const [text, setText] = useState<string>("");
@@ -355,6 +357,15 @@ export default function FoodDetailScreen() {
   }
 
   const displayRating = avgRating > 0 ? avgRating : Number(post.rating || 0);
+  const storedPostPhotos = (post.imageUrls || []).filter(
+    (url) => typeof url === "string" && url.trim(),
+  );
+  const postPhotos =
+    storedPostPhotos.length > 0
+      ? storedPostPhotos
+      : post.imageUrl
+        ? [post.imageUrl]
+        : [];
 
   return (
     <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
@@ -373,8 +384,43 @@ export default function FoodDetailScreen() {
             <Ionicons name="chevron-back" size={26} color="#1A1A1A" />
           </TouchableOpacity>
 
-          {!!post.imageUrl && (
-            <Image source={{ uri: post.imageUrl }} style={styles.heroImage} />
+          {postPhotos.length > 0 && (
+            <>
+              <ScrollView
+                horizontal
+                pagingEnabled
+                showsHorizontalScrollIndicator={postPhotos.length > 1}
+                style={styles.photoGallery}
+                onLayout={(event) =>
+                  setGalleryWidth(event.nativeEvent.layout.width)
+                }
+                onMomentumScrollEnd={(event) => {
+                  if (galleryWidth > 0) {
+                    setActivePhotoIndex(
+                      Math.round(
+                        event.nativeEvent.contentOffset.x / galleryWidth,
+                      ),
+                    );
+                  }
+                }}
+              >
+                {postPhotos.map((imageUrl, index) => (
+                  <Image
+                    key={`${imageUrl}-${index}`}
+                    source={{ uri: imageUrl }}
+                    style={[
+                      styles.heroImage,
+                      galleryWidth > 0 && { width: galleryWidth },
+                    ]}
+                  />
+                ))}
+              </ScrollView>
+              {postPhotos.length > 1 && (
+                <Text style={styles.photoCount}>
+                  {activePhotoIndex + 1} / {postPhotos.length}
+                </Text>
+              )}
+            </>
           )}
 
           <Text style={styles.title}>{post.name}</Text>
@@ -630,12 +676,20 @@ const styles = StyleSheet.create({
   backPillText: { color: "#FFF", fontWeight: "600" },
   scrollContent: { paddingHorizontal: 18, paddingBottom: 24 },
   topBackBtn: { paddingVertical: 8, alignSelf: "flex-start" },
+  photoGallery: { width: "100%" },
   heroImage: {
     width: "100%",
     height: 210,
     borderRadius: 16,
     backgroundColor: "#EEE",
     marginBottom: 14,
+  },
+  photoCount: {
+    alignSelf: "center",
+    color: "#666",
+    fontSize: 12,
+    marginTop: -8,
+    marginBottom: 10,
   },
   title: { fontSize: 22, fontWeight: "800", color: "#1A1A1A" },
   ratingSummaryRow: {

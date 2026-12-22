@@ -77,6 +77,7 @@ export interface FoodPost {
   price: number | null;
   rating: number | null;
   imageUrl: string;
+  imageUrls?: string[];
   latitude: number;
   longitude: number;
   address: string;

@@ -38,6 +38,7 @@ function PendingPosts() {
   const [data, setData] = useState<Paged<FoodPost> | null>(null);
   const [page, setPage] = useState(1);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [expandedPostId, setExpandedPostId] = useState<string | null>(null);
   const [error, setError] = useState("");
 
   const load = useCallback(() => {
@@ -75,28 +76,58 @@ function PendingPosts() {
         <div className="empty">🎉 Không có bài đăng nào đang chờ duyệt.</div>
       )}
       <div className="mod-grid">
-        {data?.items.map((post) => (
-          <div className="card mod-card" key={post.id}>
-            <ZoomImage src={post.imageUrl} alt={post.name} />
-            <div className="mod-body">
-              <div className="row-between">
-                <b>{post.name}</b>
-                <StatusBadge status={post.moderationStatus} />
+        {data?.items.map((post) => {
+          const photos = post.imageUrls?.filter(Boolean).length
+            ? post.imageUrls.filter(Boolean)
+            : [post.imageUrl];
+          const expanded = expandedPostId === post.id;
+
+          return (
+            <div className="card mod-card" key={post.id}>
+              <ZoomImage src={post.imageUrl} alt={post.name} />
+              <div className="mod-body">
+                <div className="row-between">
+                  <b>{post.name}</b>
+                  <StatusBadge status={post.moderationStatus} />
+                </div>
+                <div className="muted small">
+                  {post.category} · {post.authorName || "Ẩn danh"} ·{" "}
+                  {formatDate(post.createdAt)}
+                </div>
+                {post.caption && <p className="caption">{post.caption}</p>}
+                <div className="muted small">📍 {post.address}</div>
+                {photos.length > 1 && (
+                  <button
+                    className="btn btn-ghost"
+                    onClick={() =>
+                      setExpandedPostId(expanded ? null : post.id)
+                    }
+                  >
+                    {expanded
+                      ? "Ẩn chi tiết ảnh"
+                      : `Xem chi tiết (${photos.length} ảnh)`}
+                  </button>
+                )}
+                {expanded && (
+                  <div className="post-photo-gallery">
+                    {photos.map((imageUrl, index) => (
+                      <ZoomImage
+                        key={`${imageUrl}-${index}`}
+                        src={imageUrl}
+                        alt={`${post.name} - ảnh ${index + 1}`}
+                      />
+                    ))}
+                  </div>
+                )}
+                <ModerationActions
+                  status={post.moderationStatus}
+                  busy={busyId === post.id}
+                  onDecide={(s, n) => decide(post, s, n)}
+                />
               </div>
-              <div className="muted small">
-                {post.category} · {post.authorName || "Ẩn danh"} ·{" "}
-                {formatDate(post.createdAt)}
-              </div>
-              {post.caption && <p className="caption">{post.caption}</p>}
-              <div className="muted small">📍 {post.address}</div>
-              <ModerationActions
-                status={post.moderationStatus}
-                busy={busyId === post.id}
-                onDecide={(s, n) => decide(post, s, n)}
-              />
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
       {data && (
         <Pager

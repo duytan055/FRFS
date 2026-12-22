@@ -78,6 +78,15 @@ export const handleAccountLocked = async (message?: string): Promise<void> => {
   Alert.alert(
     "Tài khoản đã bị khóa",
     message || "Tài khoản của bạn đã bị khóa. Bạn đã được đăng xuất.",
+    [
+      {
+        text: "OK",
+        onPress: () => {
+          isHandlingAccountLock = false;
+        },
+      },
+    ],
+    { cancelable: false },
   );
 };
 

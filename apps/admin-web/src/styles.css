@@ -110,6 +110,8 @@ input:focus, select:focus { outline: 2px solid var(--green-soft); border-color: 
 .review-item .thumb { width: 160px; height: 160px; }
 .post-header { display: flex; gap: 16px; margin: 12px 0; }
 .post-header .thumb { width: 180px; height: 180px; flex-shrink: 0; }
+.post-photo-gallery { display: flex; flex-wrap: wrap; gap: 8px; max-width: 560px; }
+.post-photo-gallery .thumb { width: 160px; height: 140px; object-fit: cover; }
 .lightbox {
   position: fixed; inset: 0; background: rgba(0, 0, 0, 0.85); display: grid; place-items: center;
   z-index: 100; cursor: zoom-out;

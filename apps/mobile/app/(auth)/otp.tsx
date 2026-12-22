@@ -17,6 +17,7 @@ import { authApi } from "../../src/services/auth.service";
 import { api } from "../../src/services/api";
 
 const RESEND_COOLDOWN_SECONDS = 60;
+const OTP_MAX_FAILED_ATTEMPTS = 5;
 
 export default function OtpScreen() {
   const router = useRouter();
@@ -27,6 +28,10 @@ export default function OtpScreen() {
 
   const [otp, setOtp] = useState("");
   const [secondsLeft, setSecondsLeft] = useState(RESEND_COOLDOWN_SECONDS);
+  const [attemptsRemaining, setAttemptsRemaining] = useState(
+    OTP_MAX_FAILED_ATTEMPTS,
+  );
+  const [lockSecondsLeft, setLockSecondsLeft] = useState(0);
   const [loading, setLoading] = useState(false);
   const [resending, setResending] = useState(false);
 
@@ -43,6 +48,14 @@ export default function OtpScreen() {
     }, 1000);
     return () => clearInterval(timer);
   }, [secondsLeft]);
+
+  useEffect(() => {
+    if (lockSecondsLeft <= 0) return;
+    const timer = setInterval(() => {
+      setLockSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [lockSecondsLeft]);
 
   const handleOtpChange = (text: string) => {
     const digitsOnly = text.replace(/\D/g, "").slice(0, 6);
@@ -69,6 +82,16 @@ export default function OtpScreen() {
         router.replace("/(tabs)");
       }
     } catch (error: any) {
+      const remaining = Number(error.response?.data?.attemptsRemaining);
+      if (Number.isInteger(remaining) && remaining >= 0) {
+        setAttemptsRemaining(remaining);
+      }
+      if (error.response?.data?.code === "OTP_TEMPORARILY_LOCKED") {
+        setAttemptsRemaining(0);
+        setLockSecondsLeft(
+          Math.max(0, Number(error.response?.data?.retryAfterSeconds) || 0),
+        );
+      }
       const message =
         error.response?.data?.message ||
         "Mã OTP không chính xác hoặc đã hết hạn.";
@@ -79,7 +102,14 @@ export default function OtpScreen() {
   };
 
   const handleResend = async () => {
-    if (!normalizedEmail || secondsLeft > 0 || resending) return;
+    if (
+      !normalizedEmail ||
+      secondsLeft > 0 ||
+      lockSecondsLeft > 0 ||
+      resending
+    ) {
+      return;
+    }
 
     try {
       setResending(true);
@@ -89,11 +119,20 @@ export default function OtpScreen() {
       });
       setOtp("");
       setSecondsLeft(RESEND_COOLDOWN_SECONDS);
+      if (attemptsRemaining === 0) {
+        setAttemptsRemaining(OTP_MAX_FAILED_ATTEMPTS);
+      }
       Alert.alert(
         "Đã gửi lại OTP",
         "Mã xác thực mới (hiệu lực 5 phút) đã được gửi tới email của bạn.",
       );
     } catch (error: any) {
+      if (error?.response?.data?.code === "OTP_TEMPORARILY_LOCKED") {
+        setAttemptsRemaining(0);
+        setLockSecondsLeft(
+          Math.max(0, Number(error.response?.data?.retryAfterSeconds) || 0),
+        );
+      }
       const message =
         error.response?.data?.message || "Không thể gửi lại mã OTP lúc này.";
       Alert.alert("Lỗi", message);
@@ -109,7 +148,8 @@ export default function OtpScreen() {
       )
     : "email của bạn";
 
-  const canResend = secondsLeft <= 0 && !resending && !loading;
+  const canResend =
+    secondsLeft <= 0 && lockSecondsLeft <= 0 && !resending && !loading;
 
   return (
     <KeyboardAvoidingView
@@ -141,11 +181,20 @@ export default function OtpScreen() {
             onChangeText={handleOtpChange}
             editable={!loading}
           />
+          <Text style={styles.attemptsText}>
+            {attemptsRemaining > 0
+              ? `Còn ${attemptsRemaining}/${OTP_MAX_FAILED_ATTEMPTS} lần nhập sai trước khi OTP tạm khóa 15 phút.`
+              : lockSecondsLeft > 0
+                ? `OTP đang tạm khóa, thử lại sau ${lockSecondsLeft} giây.`
+                : "Đã hết lượt thử OTP. Vui lòng gửi mã mới."}
+          </Text>
 
           <View style={styles.actionRow}>
             <View>
               <Text style={styles.timerText}>
-                {secondsLeft > 0
+                {lockSecondsLeft > 0
+                  ? `OTP tạm khóa ${lockSecondsLeft} giây`
+                  : secondsLeft > 0
                   ? `Gửi lại sau ${secondsLeft} giây`
                   : "Bạn có thể gửi lại mã OTP"}
               </Text>
@@ -216,6 +265,11 @@ const styles = StyleSheet.create({
     letterSpacing: 6,
     color: "#1A1A1A",
     marginBottom: 18,
+  },
+  attemptsText: {
+    color: "#A33A2B",
+    fontSize: 12,
+    marginTop: 8,
   },
   actionRow: {
     flexDirection: "row",

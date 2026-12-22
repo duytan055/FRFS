@@ -185,7 +185,7 @@ export default function SearchCategoryScreen() {
           {displayList.length === 0 ? (
             <Text style={styles.emptyText}>
               {keyword.trim()
-                ? `Không tìm thấy món ăn phù hợp với "${keyword.trim()}".`
+                ? "Không tìm thấy món ăn bạn tìm!"
                 : `Chưa có món ăn nào thuộc danh mục ${selectedCat}.`}
             </Text>
           ) : (

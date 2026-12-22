@@ -559,6 +559,7 @@ router.post(
         category,
         caption,
         imageUrl,
+        imageUrls,
         latitude,
         longitude,
         address,
@@ -569,6 +570,19 @@ router.post(
 
       const lat = Number(latitude);
       const lng = Number(longitude);
+      const postImageUrls =
+        imageUrls === undefined
+          ? typeof imageUrl === "string" && imageUrl.trim()
+            ? [imageUrl.trim()]
+            : []
+          : Array.isArray(imageUrls) &&
+              imageUrls.length >= 1 &&
+              imageUrls.length <= 5 &&
+              imageUrls.every(
+                (url: unknown) => typeof url === "string" && url.trim(),
+              )
+            ? imageUrls.map((url: string) => url.trim())
+            : null;
 
       if (!name || typeof name !== "string" || !name.trim()) {
         res
@@ -576,7 +590,14 @@ router.post(
           .json({ success: false, message: "Vui lòng nhập tên món hoặc quán" });
         return;
       }
-      if (!imageUrl || typeof imageUrl !== "string" || !imageUrl.trim()) {
+      if (!postImageUrls) {
+        res.status(400).json({
+          success: false,
+          message: "Bài đăng cần từ 1 đến 5 đường dẫn ảnh hợp lệ (imageUrls).",
+        });
+        return;
+      }
+      if (postImageUrls.length === 0) {
         res
           .status(400)
           .json({ success: false, message: "Thiếu đường dẫn ảnh (imageUrl)" });
@@ -616,7 +637,8 @@ router.post(
           caption: typeof caption === "string" ? caption.trim() : null,
           price: parsedPrice.value,
           rating: parsedRating.value,
-          imageUrl: imageUrl.trim(),
+          imageUrl: postImageUrls[0],
+          imageUrls: postImageUrls,
           latitude: lat,
           longitude: lng,
           address:
@@ -687,7 +709,12 @@ router.delete(
         return;
       }
 
-      await deleteImageFromMediaService(existingPost.imageUrl);
+      for (const imageUrl of new Set([
+        existingPost.imageUrl,
+        ...existingPost.imageUrls,
+      ])) {
+        await deleteImageFromMediaService(imageUrl);
+      }
       for (const review of existingPost.reviews) {
         await deleteImageFromMediaService(review.imageUrl);
       }

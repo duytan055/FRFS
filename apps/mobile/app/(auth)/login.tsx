@@ -16,6 +16,13 @@ import AuthHeader from "../../src/components/auth/AuthHeader";
 import { authApi } from "../../src/services/auth.service";
 import { signInWithGoogle } from "../../src/services/socialAuth.service";
 import { isAccountLockedError } from "../../src/services/api";
+import {
+  EMAIL_MAX_LENGTH,
+  EMAIL_MIN_LENGTH,
+  getPasswordLengthError,
+  isValidEmail,
+  PASSWORD_MAX_LENGTH,
+} from "../../src/utils/authValidation";
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -32,48 +39,44 @@ export default function LoginScreen() {
 
   const handleLogin = async () => {
     const normalizedEmail = email.trim();
-    if (normalizedEmail.length < 6 || normalizedEmail.length > 100) {
+    if (!normalizedEmail || !password) {
       Alert.alert(
         "Thông báo",
-        "Vui lòng nhập email từ 6 đến 100 ký tự.",
+        "Vui lòng nhập đầy đủ thông tin đăng nhập",
         [
           {
             text: "OK",
-            onPress: () => setTimeout(() => emailRef.current?.focus(), 100),
+            onPress: () =>
+              setTimeout(
+                () =>
+                  (normalizedEmail ? passwordRef : emailRef).current?.focus(),
+                100,
+              ),
           },
         ],
       );
       return;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
-      Alert.alert("Thông báo", "Vui lòng nhập địa chỉ email hợp lệ.", [
+    if (
+      normalizedEmail.length < EMAIL_MIN_LENGTH ||
+      normalizedEmail.length > EMAIL_MAX_LENGTH ||
+      !isValidEmail(normalizedEmail)
+    ) {
+      Alert.alert(
+        "Thông báo",
+        `Vui lòng nhập địa chỉ email hợp lệ (từ ${EMAIL_MIN_LENGTH} đến ${EMAIL_MAX_LENGTH} ký tự).`,
+        [
         {
           text: "OK",
           onPress: () => setTimeout(() => emailRef.current?.focus(), 100),
         },
-      ]);
+        ],
+      );
       return;
     }
-    if (!password) {
-      Alert.alert("Thông báo", "Vui lòng nhập mật khẩu.", [
-        {
-          text: "OK",
-          onPress: () => setTimeout(() => passwordRef.current?.focus(), 100),
-        },
-      ]);
-      return;
-    }
-    if (password.length < 6) {
-      Alert.alert("Thông báo", "Mật khẩu phải có ít nhất 6 ký tự.", [
-        {
-          text: "OK",
-          onPress: () => setTimeout(() => passwordRef.current?.focus(), 100),
-        },
-      ]);
-      return;
-    }
-    if (password.length > 50) {
-      Alert.alert("Thông báo", "Mật khẩu không được vượt quá 50 ký tự.", [
+    const passwordError = getPasswordLengthError(password);
+    if (passwordError) {
+      Alert.alert("Thông báo", passwordError, [
         {
           text: "OK",
           onPress: () => setTimeout(() => passwordRef.current?.focus(), 100),
@@ -202,7 +205,7 @@ export default function LoginScreen() {
             placeholderTextColor="#999"
             keyboardType="email-address"
             autoCapitalize="none"
-            maxLength={100}
+            maxLength={EMAIL_MAX_LENGTH}
             value={email}
             onChangeText={setEmail}
             editable={!isBusy}
@@ -212,10 +215,10 @@ export default function LoginScreen() {
             <TextInput
               ref={passwordRef}
               style={styles.passInput}
-              placeholder="Mật khẩu"
+              placeholder="Mật khẩu (8–100 ký tự)"
               placeholderTextColor="#999"
               secureTextEntry={!showPass}
-              maxLength={50}
+              maxLength={PASSWORD_MAX_LENGTH}
               value={password}
               onChangeText={setPassword}
               editable={!isBusy}
@@ -231,6 +234,9 @@ export default function LoginScreen() {
               />
             </TouchableOpacity>
           </View>
+          <Text style={styles.loginAttemptHint}>
+            Nhập sai mật khẩu 5 lần liên tiếp sẽ tạm khóa 15 phút.
+          </Text>
 
           <View style={styles.optionRow}>
             <TouchableOpacity
@@ -369,6 +375,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   passInput: { flex: 1, fontSize: 14, color: "#1A1A1A" },
+  loginAttemptHint: {
+    fontSize: 11,
+    color: "#777",
+    marginTop: 6,
+  },
   optionRow: {
     flexDirection: "row",
     justifyContent: "space-between",

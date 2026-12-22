@@ -15,8 +15,15 @@ import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import AuthHeader from "../../src/components/auth/AuthHeader";
 import { forgotPasswordApi } from "../../src/services/auth.service";
+import {
+  EMAIL_MAX_LENGTH,
+  getPasswordLengthError,
+  isValidEmail,
+  PASSWORD_MAX_LENGTH,
+} from "../../src/utils/authValidation";
 
 const RESEND_COOLDOWN_SECONDS = 60;
+const OTP_MAX_FAILED_ATTEMPTS = 5;
 
 type Step = "EMAIL" | "OTP" | "NEW_PASSWORD";
 
@@ -33,6 +40,10 @@ export default function ForgotPasswordScreen() {
 
   const [loading, setLoading] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(0);
+  const [attemptsRemaining, setAttemptsRemaining] = useState(
+    OTP_MAX_FAILED_ATTEMPTS,
+  );
+  const [lockSecondsLeft, setLockSecondsLeft] = useState(0);
 
   useEffect(() => {
     if (secondsLeft <= 0) return;
@@ -42,13 +53,21 @@ export default function ForgotPasswordScreen() {
     return () => clearInterval(timer);
   }, [secondsLeft]);
 
+  useEffect(() => {
+    if (lockSecondsLeft <= 0) return;
+    const timer = setInterval(() => {
+      setLockSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [lockSecondsLeft]);
+
   const getErrMsg = (error: any, fallback: string) =>
     error?.response?.data?.message || error?.message || fallback;
 
   // Bước 1: Gửi OTP về email
   const handleSendOtp = async () => {
     const normalized = email.trim().toLowerCase();
-    if (!normalized || !normalized.includes("@")) {
+    if (!isValidEmail(normalized)) {
       Alert.alert("Thông báo", "Vui lòng nhập địa chỉ email hợp lệ.");
       return;
     }
@@ -74,17 +93,26 @@ export default function ForgotPasswordScreen() {
 
   // Gửi lại OTP cho mục đích FORGOT_PASSWORD
   const handleResendOtp = async () => {
-    if (secondsLeft > 0 || loading) return;
+    if (secondsLeft > 0 || lockSecondsLeft > 0 || loading) return;
     try {
       setLoading(true);
       const res = await forgotPasswordApi.resendOtp(email);
       setOtp("");
       setSecondsLeft(RESEND_COOLDOWN_SECONDS);
+      if (attemptsRemaining === 0) {
+        setAttemptsRemaining(OTP_MAX_FAILED_ATTEMPTS);
+      }
       Alert.alert(
         "Đã gửi lại OTP",
         res?.message || "Mã OTP mới (hiệu lực 5 phút) đã được gửi về email.",
       );
     } catch (error: any) {
+      if (error?.response?.data?.code === "OTP_TEMPORARILY_LOCKED") {
+        setAttemptsRemaining(0);
+        setLockSecondsLeft(
+          Math.max(0, Number(error.response?.data?.retryAfterSeconds) || 0),
+        );
+      }
       Alert.alert("Lỗi", getErrMsg(error, "Không thể gửi lại mã OTP lúc này."));
     } finally {
       setLoading(false);
@@ -108,6 +136,16 @@ export default function ForgotPasswordScreen() {
       setResetToken(token);
       setStep("NEW_PASSWORD");
     } catch (error: any) {
+      const remaining = Number(error.response?.data?.attemptsRemaining);
+      if (Number.isInteger(remaining) && remaining >= 0) {
+        setAttemptsRemaining(remaining);
+      }
+      if (error.response?.data?.code === "OTP_TEMPORARILY_LOCKED") {
+        setAttemptsRemaining(0);
+        setLockSecondsLeft(
+          Math.max(0, Number(error.response?.data?.retryAfterSeconds) || 0),
+        );
+      }
       Alert.alert(
         "Xác thực thất bại",
         getErrMsg(error, "Mã OTP không chính xác hoặc đã hết hạn."),
@@ -119,8 +157,9 @@ export default function ForgotPasswordScreen() {
 
   // Bước 3: Đặt lại mật khẩu mới bằng resetToken
   const handleResetPassword = async () => {
-    if (newPassword.length < 6) {
-      Alert.alert("Thông báo", "Mật khẩu mới phải có ít nhất 6 ký tự.");
+    const passwordError = getPasswordLengthError(newPassword, "Mật khẩu mới");
+    if (passwordError) {
+      Alert.alert("Thông báo", passwordError);
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -149,7 +188,7 @@ export default function ForgotPasswordScreen() {
     }
   };
 
-  const canResend = secondsLeft <= 0 && !loading;
+  const canResend = secondsLeft <= 0 && lockSecondsLeft <= 0 && !loading;
 
   return (
     <KeyboardAvoidingView
@@ -178,6 +217,7 @@ export default function ForgotPasswordScreen() {
               placeholderTextColor="#999"
               keyboardType="email-address"
               autoCapitalize="none"
+              maxLength={EMAIL_MAX_LENGTH}
               value={email}
               onChangeText={setEmail}
               editable={!loading}
@@ -218,6 +258,13 @@ export default function ForgotPasswordScreen() {
               }
               editable={!loading}
             />
+            <Text style={styles.attemptsText}>
+              {attemptsRemaining > 0
+                ? `Còn ${attemptsRemaining}/${OTP_MAX_FAILED_ATTEMPTS} lần nhập sai trước khi OTP tạm khóa 15 phút.`
+                : lockSecondsLeft > 0
+                  ? `OTP đang tạm khóa, thử lại sau ${lockSecondsLeft} giây.`
+                  : "Đã hết lượt thử OTP. Vui lòng gửi mã mới."}
+            </Text>
 
             <TouchableOpacity
               style={[styles.blackBtn, loading && styles.btnDisabled]}
@@ -248,7 +295,11 @@ export default function ForgotPasswordScreen() {
                 <Text
                   style={[styles.linkText, !canResend && styles.disabledText]}
                 >
-                  {secondsLeft > 0 ? `Gửi lại sau ${secondsLeft}s` : "Gửi lại"}
+                  {lockSecondsLeft > 0
+                    ? `Tạm khóa ${lockSecondsLeft}s`
+                    : secondsLeft > 0
+                      ? `Gửi lại sau ${secondsLeft}s`
+                      : "Gửi lại"}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -263,9 +314,10 @@ export default function ForgotPasswordScreen() {
 
             <TextInput
               style={styles.input}
-              placeholder="Mật khẩu mới (tối thiểu 6 ký tự)"
+              placeholder="Mật khẩu mới (8–100 ký tự)"
               placeholderTextColor="#999"
               secureTextEntry={!showPass}
+              maxLength={PASSWORD_MAX_LENGTH}
               value={newPassword}
               onChangeText={setNewPassword}
               editable={!loading}
@@ -277,6 +329,7 @@ export default function ForgotPasswordScreen() {
                 placeholder="Xác nhận mật khẩu mới"
                 placeholderTextColor="#999"
                 secureTextEntry={!showPass}
+                maxLength={PASSWORD_MAX_LENGTH}
                 value={confirmPassword}
                 onChangeText={setConfirmPassword}
                 editable={!loading}
@@ -359,6 +412,11 @@ const styles = StyleSheet.create({
     letterSpacing: 6,
     color: "#1A1A1A",
     marginBottom: 14,
+  },
+  attemptsText: {
+    color: "#A33A2B",
+    fontSize: 12,
+    marginTop: 8,
   },
   passBox: {
     flexDirection: "row",
