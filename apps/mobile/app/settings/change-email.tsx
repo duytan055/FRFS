@@ -13,6 +13,7 @@ import {
 } from "react-native";
 import { useRouter } from "expo-router";
 import { profileAuthApi } from "../../src/services/auth.service";
+import { isAccountLockedError } from "../../src/services/api";
 
 const RESEND_COOLDOWN_SECONDS = 60;
 
@@ -60,6 +61,7 @@ export default function ChangeEmailScreen() {
           "Đã gửi mã OTP xác nhận tới địa chỉ email mới (hiệu lực 5 phút).",
       );
     } catch (error: any) {
+      if (isAccountLockedError(error)) return;
       Alert.alert("Lỗi", getErrMsg(error, "Không thể gửi mã OTP lúc này."));
     } finally {
       setLoading(false);
@@ -88,6 +90,7 @@ export default function ChangeEmailScreen() {
         { text: "Xong", onPress: () => router.back() },
       ]);
     } catch (error: any) {
+      if (isAccountLockedError(error)) return;
       Alert.alert(
         "Cập nhật thất bại",
         getErrMsg(error, "Mã OTP không chính xác hoặc đã hết hạn."),

@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { api } from "./api";
+import { api, resetAccountLockHandling } from "./api";
 
 export interface UserProfile {
   id?: string;
@@ -77,6 +77,7 @@ export const authApi = {
     const res = await api.post("/auth/verify-otp", { email, code, purpose });
     const data = res.data?.data ?? res.data;
     if (data?.accessToken) {
+      resetAccountLockHandling();
       await AsyncStorage.setItem("accessToken", data.accessToken);
       const normalized = normalizeUser(data.user);
       if (normalized) {
@@ -90,6 +91,7 @@ export const authApi = {
     const res = await api.post("/auth/login", { email, password });
     const data = res.data?.data ?? res.data;
     if (data?.accessToken) {
+      resetAccountLockHandling();
       await AsyncStorage.setItem("accessToken", data.accessToken);
       const normalized = normalizeUser(data.user);
       if (normalized) {
@@ -106,6 +108,7 @@ export const authApi = {
     const res = await api.post("/auth/google", { idToken, mode });
     const data = res.data?.data ?? res.data;
     if (data?.accessToken) {
+      resetAccountLockHandling();
       await AsyncStorage.setItem("accessToken", data.accessToken);
       const normalized = normalizeUser(data.user);
       if (normalized) {

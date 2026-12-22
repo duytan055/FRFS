@@ -127,7 +127,8 @@ export default function SearchCategoryScreen() {
           placeholder="Tìm kiếm món ăn...."
           placeholderTextColor="#777"
           value={keyword}
-          onChangeText={setKeyword}
+          onChangeText={(text) => setKeyword(text.slice(0, 100))}
+          maxLength={100}
           returnKeyType="search"
         />
         {keyword.length > 0 && (
@@ -183,7 +184,9 @@ export default function SearchCategoryScreen() {
         >
           {displayList.length === 0 ? (
             <Text style={styles.emptyText}>
-              Chưa có món ăn nào thuộc danh mục {selectedCat}.
+              {keyword.trim()
+                ? `Không tìm thấy món ăn phù hợp với "${keyword.trim()}".`
+                : `Chưa có món ăn nào thuộc danh mục ${selectedCat}.`}
             </Text>
           ) : (
             displayList.map((item, index) => {

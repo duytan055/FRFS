@@ -1,7 +1,8 @@
 import axios from "axios";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
-import { Platform } from "react-native";
+import { Alert, Platform } from "react-native";
+import { router } from "expo-router";
 
 const API_PORT = process.env.EXPO_PUBLIC_API_PORT || "3001";
 const API_PREFIX = "/api/v1";
@@ -41,6 +42,49 @@ export const api = axios.create({
   timeout: 30000,
 });
 
+export class AccountLockedError extends Error {
+  readonly code = "ACCOUNT_LOCKED";
+
+  constructor(message: string) {
+    super(message);
+    this.name = "AccountLockedError";
+  }
+}
+
+export const isAccountLockedError = (error: unknown): boolean => {
+  const candidate = error as {
+    code?: unknown;
+    response?: { data?: { code?: unknown } };
+  } | null;
+  return (
+    candidate?.code === "ACCOUNT_LOCKED" ||
+    candidate?.response?.data?.code === "ACCOUNT_LOCKED"
+  );
+};
+
+let isHandlingAccountLock = false;
+
+export const handleAccountLocked = async (message?: string): Promise<void> => {
+  if (isHandlingAccountLock) return;
+  isHandlingAccountLock = true;
+
+  try {
+    await AsyncStorage.multiRemove(["accessToken", "user"]);
+  } catch (error) {
+    console.error("Không thể xóa phiên đăng nhập đã bị khóa:", error);
+  }
+
+  router.replace("/(auth)/login");
+  Alert.alert(
+    "Tài khoản đã bị khóa",
+    message || "Tài khoản của bạn đã bị khóa. Bạn đã được đăng xuất.",
+  );
+};
+
+export const resetAccountLockHandling = (): void => {
+  isHandlingAccountLock = false;
+};
+
 api.interceptors.request.use(async (config) => {
   const token = await AsyncStorage.getItem("accessToken");
   if (token) {
@@ -52,3 +96,13 @@ api.interceptors.request.use(async (config) => {
 
   return config;
 });
+
+api.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    if (error?.response?.data?.code === "ACCOUNT_LOCKED") {
+      await handleAccountLocked(error.response.data.message);
+    }
+    return Promise.reject(error);
+  },
+);

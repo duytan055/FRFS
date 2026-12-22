@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   View,
+  Text,
   StyleSheet,
   ActivityIndicator,
   Image,
@@ -34,6 +35,7 @@ interface FreeFoodMapProps {
   focusLocation?: MapFocusLocation | null;
   highlightedPlaceId?: string | null;
   onSelectPlace?: (place: MapPlace) => void;
+  onUserLocationChange?: (location: [number, number]) => void;
 }
 
 const OPENFREEMAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
@@ -81,6 +83,7 @@ export default function FreeFoodMap({
   focusLocation,
   highlightedPlaceId,
   onSelectPlace,
+  onUserLocationChange,
 }: FreeFoodMapProps) {
   const cameraRef = useRef<CameraRef | null>(null);
   const [userLocation, setUserLocation] = useState<[number, number] | null>(
@@ -88,6 +91,8 @@ export default function FreeFoodMap({
   );
   const [loading, setLoading] = useState(true);
   const [hasLocationPermission, setHasLocationPermission] = useState(false);
+  const [mapLoadError, setMapLoadError] = useState(false);
+  const [mapRetryKey, setMapRetryKey] = useState(0);
 
   const markersToRender = (places ?? []).filter(
     (p) => Number.isFinite(p.lat) && Number.isFinite(p.lng),
@@ -132,6 +137,7 @@ export default function FreeFoodMap({
           loc.coords.latitude,
         ];
         latestCoordsRef.current = coords;
+        onUserLocationChange?.(coords);
         // Lần đầu có vị trí chính xác: bay tới đó (trừ khi đang xem một địa điểm cụ thể)
         if (!hasAutoCenteredRef.current) {
           hasAutoCenteredRef.current = true;
@@ -151,7 +157,7 @@ export default function FreeFoodMap({
       cancelled = true;
       subscription?.remove();
     };
-  }, [hasLocationPermission]);
+  }, [hasLocationPermission, onUserLocationChange]);
 
   useEffect(() => {
     (async () => {
@@ -173,6 +179,7 @@ export default function FreeFoodMap({
           ];
           latestCoordsRef.current = coords;
           setUserLocation(coords);
+          onUserLocationChange?.(coords);
           setLoading(false);
           return;
         }
@@ -181,6 +188,7 @@ export default function FreeFoodMap({
           accuracy: Location.Accuracy.Balanced,
         });
         latestCoordsRef.current = [loc.coords.longitude, loc.coords.latitude];
+        onUserLocationChange?.(latestCoordsRef.current);
         setUserLocation(latestCoordsRef.current);
       } catch (error) {
         console.log("Không lấy được GPS, dùng vị trí mặc định:", error);
@@ -189,7 +197,7 @@ export default function FreeFoodMap({
         setLoading(false);
       }
     })();
-  }, []);
+  }, [onUserLocationChange]);
 
   useEffect(() => {
     if (
@@ -234,8 +242,11 @@ export default function FreeFoodMap({
   return (
     <View style={styles.container}>
       <Map
+        key={mapRetryKey}
         style={styles.map}
         mapStyle={OPENFREEMAP_STYLE_URL}
+        onDidFinishLoadingMap={() => setMapLoadError(false)}
+        onDidFailLoadingMap={() => setMapLoadError(true)}
       >
         <Camera
           ref={cameraRef}
@@ -254,6 +265,26 @@ export default function FreeFoodMap({
           />
         ))}
       </Map>
+
+      {mapLoadError && (
+        <View style={styles.mapErrorCard}>
+          <Ionicons name="cloud-offline-outline" size={22} color="#374151" />
+          <Text style={styles.mapErrorText}>
+            Không thể tải bản đồ. Kiểm tra kết nối mạng và thử lại.
+          </Text>
+          <TouchableOpacity
+            style={styles.retryButton}
+            onPress={() => {
+              setMapLoadError(false);
+              setMapRetryKey((key) => key + 1);
+            }}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="refresh" size={16} color="#FFFFFF" />
+            <Text style={styles.retryText}>Thử lại</Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       {hasLocationPermission && (
         <TouchableOpacity
@@ -288,6 +319,37 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.2,
     shadowRadius: 4,
   },
+  mapErrorCard: {
+    position: "absolute",
+    top: "42%",
+    left: 28,
+    right: 28,
+    alignItems: "center",
+    gap: 10,
+    padding: 18,
+    borderRadius: 16,
+    backgroundColor: "#FFFFFF",
+    elevation: 8,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.2,
+    shadowRadius: 6,
+  },
+  mapErrorText: {
+    color: "#374151",
+    fontSize: 14,
+    textAlign: "center",
+  },
+  retryButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    borderRadius: 18,
+    backgroundColor: "#198762",
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+  },
+  retryText: { color: "#FFFFFF", fontSize: 13, fontWeight: "700" },
   markerRing: {
     width: 52,
     height: 52,

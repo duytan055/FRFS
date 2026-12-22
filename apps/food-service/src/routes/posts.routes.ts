@@ -19,6 +19,11 @@ const isValidCoord = (lat: number, lng: number) =>
   lng >= -180 &&
   lng <= 180;
 
+const isUuid = (value: string) =>
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+    value,
+  );
+
 type ParseOptionalIntResult =
   | { ok: true; value: number | null }
   | { ok: false; message: string };
@@ -197,6 +202,33 @@ router.get(
         },
         orderBy: { createdAt: "asc" },
       });
+      const reviewIds = reviews.map((review) => review.id);
+      const [likeCounts, viewerLikes] = reviewIds.length
+        ? await Promise.all([
+            prisma.postReviewLike.groupBy({
+              by: ["reviewId"],
+              where: { reviewId: { in: reviewIds } },
+              _count: { reviewId: true },
+            }),
+            viewerId
+              ? prisma.postReviewLike.findMany({
+                  where: { reviewId: { in: reviewIds }, userId: viewerId },
+                  select: { reviewId: true },
+                })
+              : Promise.resolve([]),
+          ])
+        : [[], []];
+      const likeCountByReviewId = new Map(
+        likeCounts.map((item) => [item.reviewId, item._count.reviewId]),
+      );
+      const viewerLikedReviewIds = new Set(
+        viewerLikes.map((like) => like.reviewId),
+      );
+      const reviewsWithLikes = reviews.map((review) => ({
+        ...review,
+        likeCount: likeCountByReviewId.get(review.id) ?? 0,
+        likedByMe: viewerLikedReviewIds.has(review.id),
+      }));
 
       // Điểm trung bình chỉ tính trên đánh giá đã duyệt
       const ratedItems = reviews.filter(
@@ -222,7 +254,7 @@ router.get(
       res.json({
         success: true,
         data: {
-          reviews,
+          reviews: reviewsWithLikes,
           reviewCount,
           avgRating,
         },
@@ -232,6 +264,79 @@ router.get(
       res
         .status(500)
         .json({ success: false, message: "Lỗi lấy danh sách đánh giá" });
+    }
+  },
+);
+
+router.post(
+  "/:id/reviews/:reviewId/like",
+  verifyToken,
+  async (req: AuthRequest, res: Response): Promise<void> => {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) {
+        res.status(401).json({
+          success: false,
+          message: "Vui lòng đăng nhập để thích bình luận.",
+        });
+        return;
+      }
+
+      const postId = String(req.params.id || "").trim();
+      const reviewId = String(req.params.reviewId || "").trim();
+      if (!isUuid(postId) || !isUuid(reviewId)) {
+        res.status(400).json({
+          success: false,
+          message: "Mã bài đăng hoặc bình luận không hợp lệ.",
+        });
+        return;
+      }
+
+      const review = await prisma.postReview.findFirst({
+        where: {
+          id: reviewId,
+          postId,
+          moderationStatus: "APPROVED",
+          post: { moderationStatus: "APPROVED" },
+        },
+        select: { id: true },
+      });
+      if (!review) {
+        res.status(404).json({
+          success: false,
+          message: "Không tìm thấy bình luận.",
+        });
+        return;
+      }
+
+      const result = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`
+          SELECT pg_advisory_xact_lock(hashtext(${reviewId}), hashtext(${userId}))
+        `;
+
+        const key = { reviewId_userId: { reviewId, userId } };
+        const existing = await tx.postReviewLike.findUnique({ where: key });
+        const likedByMe = !existing;
+
+        if (existing) {
+          await tx.postReviewLike.delete({ where: key });
+        } else {
+          await tx.postReviewLike.create({ data: { reviewId, userId } });
+        }
+
+        const likeCount = await tx.postReviewLike.count({
+          where: { reviewId },
+        });
+        return { likeCount, likedByMe };
+      });
+
+      res.json({ success: true, data: { reviewId, ...result } });
+    } catch (error) {
+      console.error("[FoodService] POST /posts/:id/reviews/:reviewId/like:", error);
+      res.status(500).json({
+        success: false,
+        message: "Không thể cập nhật lượt thích.",
+      });
     }
   },
 );
@@ -276,6 +381,14 @@ router.post(
         typeof rawImageUrl === "string" && rawImageUrl.trim()
           ? rawImageUrl.trim()
           : null;
+
+      if (!comment || !imageUrl) {
+        res.status(400).json({
+          success: false,
+          message: "Vui lòng nhập bình luận và chọn ảnh để gửi.",
+        });
+        return;
+      }
 
       const authorName =
         typeof req.body?.authorName === "string" && req.body.authorName.trim()
@@ -325,14 +438,6 @@ router.post(
         ratingToSave = parsedRating.value;
         parentIdToSave = null;
       } else {
-        if (!comment && !imageUrl) {
-          res.status(400).json({
-            success: false,
-            message:
-              "Vui lòng nhập bình luận hoặc chọn ảnh đối chiếu để gửi tiếp.",
-          });
-          return;
-        }
         ratingToSave = null;
         if (!parentIdToSave && existingFirst) {
           parentIdToSave = existingFirst.id;

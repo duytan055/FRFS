@@ -42,7 +42,12 @@ export const verifyOtp = async (req: Request, res: Response): Promise<void> => {
       data: result,
     });
   } catch (error: any) {
-    res.status(400).json({ success: false, message: error.message });
+    const otpLocked = error?.code === "OTP_TEMPORARILY_LOCKED";
+    res.status(otpLocked ? 429 : 400).json({
+      success: false,
+      code: error?.code,
+      message: error.message,
+    });
   }
 };
 
@@ -94,7 +99,15 @@ export const login = async (req: Request, res: Response): Promise<void> => {
       data: result,
     });
   } catch (error: any) {
-    res.status(401).json({ success: false, message: error.message });
+    const accountLocked =
+      error?.code === "ACCOUNT_LOCKED" ||
+      error?.message === "Tài khoản của bạn đã bị khóa";
+    const invalidInput = error?.code === "INVALID_AUTH_INPUT";
+    res.status(accountLocked ? 403 : invalidInput ? 400 : 401).json({
+      success: false,
+      code: accountLocked ? "ACCOUNT_LOCKED" : undefined,
+      message: error.message,
+    });
   }
 };
 
@@ -142,7 +155,12 @@ export const verifyForgotPasswordOtp = async (
       data: result,
     });
   } catch (error: any) {
-    res.status(400).json({ success: false, message: error.message });
+    const otpLocked = error?.code === "OTP_TEMPORARILY_LOCKED";
+    res.status(otpLocked ? 429 : 400).json({
+      success: false,
+      code: error?.code,
+      message: error.message,
+    });
   }
 };
 
@@ -229,7 +247,12 @@ export const confirmChangePassword = async (
       data: result,
     });
   } catch (error: any) {
-    res.status(400).json({ success: false, message: error.message });
+    const otpLocked = error?.code === "OTP_TEMPORARILY_LOCKED";
+    res.status(otpLocked ? 429 : 400).json({
+      success: false,
+      code: error?.code,
+      message: error.message,
+    });
   }
 };
 
@@ -293,7 +316,12 @@ export const confirmChangeEmail = async (
       data: result,
     });
   } catch (error: any) {
-    res.status(400).json({ success: false, message: error.message });
+    const otpLocked = error?.code === "OTP_TEMPORARILY_LOCKED";
+    res.status(otpLocked ? 429 : 400).json({
+      success: false,
+      code: error?.code,
+      message: error.message,
+    });
   }
 };
 
@@ -324,9 +352,14 @@ export const googleLogin = async (
     });
   } catch (error: any) {
     const notRegistered = error?.code === authService.GOOGLE_NOT_REGISTERED;
-    res.status(notRegistered ? 404 : 401).json({
+    const accountLocked = error?.message === "Tài khoản của bạn đã bị khóa";
+    res.status(notRegistered ? 404 : accountLocked ? 403 : 401).json({
       success: false,
-      code: notRegistered ? authService.GOOGLE_NOT_REGISTERED : undefined,
+      code: notRegistered
+        ? authService.GOOGLE_NOT_REGISTERED
+        : accountLocked
+          ? "ACCOUNT_LOCKED"
+          : undefined,
       message: error?.message || "Đăng nhập Google thất bại",
     });
   }

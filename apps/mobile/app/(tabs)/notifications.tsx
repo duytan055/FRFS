@@ -100,7 +100,7 @@ export default function NotificationsScreen({
         prev.map((n) => (n.id === item.id ? { ...n, isRead: true } : n)),
       );
       syncUnread(Math.max(0, unreadCount - 1));
-      await markNotificationRead(item.id);
+      if (await markNotificationRead(item.id)) return;
     }
 
     // Bài / đánh giá bị từ chối không hiển thị công khai nên chỉ hiện nội dung thông báo
@@ -129,7 +129,7 @@ export default function NotificationsScreen({
     if (unreadCount === 0 || markingAll) return;
     setMarkingAll(true);
     try {
-      await markAllNotificationsRead();
+      if (await markAllNotificationsRead()) return;
       setItems((prev) => prev.map((n) => ({ ...n, isRead: true })));
       syncUnread(0);
     } finally {

@@ -30,11 +30,18 @@ import {
   PostReviewItem,
   uploadPostImage,
   upsertPostReview,
+  PostImageSource,
+  PostImageValidationError,
+  validatePostImage,
+  togglePostReviewLike,
 } from "../../services/foodApi";
+import { isAccountLockedError } from "../../services/api";
 
 const { height: SCREEN_HEIGHT } = Dimensions.get("window");
-const SNAP_FULL = SCREEN_HEIGHT * 0.08;
-const SNAP_HALF = SCREEN_HEIGHT * 0.5;
+const SHEET_NAV_CLEARANCE = 100;
+const SHEET_HEIGHT = SCREEN_HEIGHT - SHEET_NAV_CLEARANCE;
+const SNAP_FULL = SHEET_HEIGHT * 0.08;
+const SNAP_HALF = SHEET_HEIGHT * 0.5;
 const SNAP_CLOSED = SCREEN_HEIGHT;
 
 export interface PlaceDetail {
@@ -46,6 +53,8 @@ export interface PlaceDetail {
   reviewCount: number;
   address: string;
   image: string;
+  price?: number | null;
+  caption?: string | null;
   lat?: number;
   lng?: number;
   reviews?: { id: string; user: string; rating: string; comment: string }[];
@@ -100,7 +109,7 @@ export default function PlaceDetailSheet({
   const [displayRating, setDisplayRating] = useState<number>(0);
   const [displayCount, setDisplayCount] = useState<number>(0);
 
-  const [selectedStars, setSelectedStars] = useState<number>(5);
+  const [selectedStars, setSelectedStars] = useState<number>(0);
   const [commentText, setCommentText] = useState<string>("");
   const [comparisonImageUrl, setComparisonImageUrl] = useState<string | null>(
     null,
@@ -110,6 +119,10 @@ export default function PlaceDetailSheet({
   const [submitting, setSubmitting] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [openMenuReviewId, setOpenMenuReviewId] = useState<string | null>(null);
+  const [likingReviewIds, setLikingReviewIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const likingReviewIdsRef = useRef(new Set<string>());
 
   useEffect(() => {
     let mounted = true;
@@ -190,7 +203,7 @@ export default function PlaceDetailSheet({
     if (place) {
       setDisplayRating(place.rating || 0);
       setDisplayCount(place.reviewCount || 0);
-      setSelectedStars(5);
+      setSelectedStars(0);
       setCommentText("");
       setComparisonImageUrl(null);
       setReplyTarget(null);
@@ -258,7 +271,7 @@ export default function PlaceDetailSheet({
       onPanResponderRelease: (_, gesture) => {
         const endY = currentSnap.current + gesture.dy;
 
-        if (gesture.dy < -60 || endY < SCREEN_HEIGHT * 0.3) {
+        if (gesture.dy < -60 || endY < SHEET_HEIGHT * 0.3) {
           animateTo(SNAP_FULL);
         } else if (gesture.dy > 90 && currentSnap.current === SNAP_HALF) {
           handleClose();
@@ -271,39 +284,70 @@ export default function PlaceDetailSheet({
     }),
   ).current;
 
+  const uploadComparisonImage = async (image: PostImageSource) => {
+    setUploadingImage(true);
+    try {
+      const uploadedUrl = await uploadPostImage(image);
+      setComparisonImageUrl(uploadedUrl);
+    } catch (err: any) {
+      if (isAccountLockedError(err)) return;
+      Alert.alert(
+        "Tải ảnh chưa thành công",
+        "Không thể tải ảnh lên lúc này. Vui lòng kiểm tra kết nối mạng và thử lại.",
+        [
+          { text: "Để sau", style: "cancel" },
+          {
+            text: "Thử lại",
+            onPress: () => void uploadComparisonImage(image),
+          },
+        ],
+      );
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
   const handlePickComparisonImage = async () => {
     if (!isExpanded) {
       animateTo(SNAP_FULL);
     }
 
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
-      Alert.alert(
-        "Thiếu quyền truy cập ảnh",
-        "Vui lòng cấp quyền thư viện ảnh để chọn ảnh.",
-      );
-      return;
-    }
-
-    const pickerResult = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ["images"],
-      allowsEditing: true,
-      aspect: [4, 3],
-      quality: 0.8,
-    });
-
-    if (pickerResult.canceled || !pickerResult.assets?.[0]?.uri) {
-      return;
-    }
-
-    setUploadingImage(true);
     try {
-      const uploadedUrl = await uploadPostImage(pickerResult.assets[0].uri);
-      setComparisonImageUrl(uploadedUrl);
-    } catch (err: any) {
-      Alert.alert("Lỗi tải ảnh", err?.message || "Không thể tải ảnh lên.");
-    } finally {
-      setUploadingImage(false);
+      const permission =
+        await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert(
+          "Thiếu quyền truy cập ảnh",
+          "Vui lòng cấp quyền thư viện ảnh để chọn ảnh.",
+        );
+        return;
+      }
+
+      const pickerResult = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        aspect: [4, 3],
+        quality: 0.8,
+      });
+
+      const asset = pickerResult.assets?.[0];
+      if (pickerResult.canceled || !asset?.uri) return;
+
+      const image: PostImageSource = {
+        uri: asset.uri,
+        fileName: asset.fileName,
+        mimeType: asset.mimeType,
+        fileSize: asset.fileSize,
+      };
+      validatePostImage(image);
+      await uploadComparisonImage(image);
+    } catch (error) {
+      Alert.alert(
+        "Ảnh chưa hợp lệ",
+        error instanceof PostImageValidationError
+          ? error.message
+          : "Không thể chọn ảnh. Vui lòng kiểm tra quyền truy cập rồi thử lại.",
+      );
     }
   };
 
@@ -313,24 +357,22 @@ export default function PlaceDetailSheet({
     const isReplying = Boolean(replyTarget);
     const trimmedComment = commentText.trim();
 
+    if (!trimmedComment) {
+      Alert.alert("Thiếu bình luận", "Vui lòng nhập nội dung bình luận.");
+      return;
+    }
+
+    if (!comparisonImageUrl) {
+      Alert.alert("Thiếu ảnh", "Vui lòng chọn ảnh cho đánh giá hoặc bình luận.");
+      return;
+    }
+
     if (
       !hasRatedAlready &&
       !isReplying &&
       (selectedStars < 1 || selectedStars > 5)
     ) {
       Alert.alert("Chọn số sao", "Vui lòng chọn từ 1 đến 5 sao.");
-      return;
-    }
-
-    if (
-      (hasRatedAlready || isReplying) &&
-      !trimmedComment &&
-      !comparisonImageUrl
-    ) {
-      Alert.alert(
-        "Thiếu nội dung bình luận",
-        "Vui lòng nhập bình luận hoặc chọn ảnh để gửi.",
-      );
       return;
     }
 
@@ -358,9 +400,10 @@ export default function PlaceDetailSheet({
       await loadReviews(place);
       onReviewChanged?.();
     } catch (err: any) {
+      if (isAccountLockedError(err)) return;
       Alert.alert(
         "Không thể gửi",
-        err?.message || "Vui lòng đăng nhập và thử lại.",
+        "Vui lòng kiểm tra kết nối và thử gửi lại.",
       );
     } finally {
       setSubmitting(false);
@@ -379,9 +422,10 @@ export default function PlaceDetailSheet({
       await loadReviews(place);
       onReviewChanged?.();
     } catch (err: any) {
+      if (isAccountLockedError(err)) return;
       Alert.alert(
         "Lỗi xóa bình luận",
-        err?.message || "Không thể xóa bình luận.",
+        "Không thể xóa bình luận lúc này. Vui lòng thử lại.",
       );
     } finally {
       setDeletingId(null);
@@ -397,6 +441,35 @@ export default function PlaceDetailSheet({
         onPress: () => void handleDeleteReview(reviewId),
       },
     ]);
+  };
+
+  const handleToggleLike = async (review: PostReviewItem) => {
+    if (!place || review.moderationStatus === "PENDING") return;
+    if (likingReviewIdsRef.current.has(review.id)) return;
+
+    likingReviewIdsRef.current.add(review.id);
+    setLikingReviewIds((current) => new Set(current).add(review.id));
+    try {
+      const likeState = await togglePostReviewLike(place.id, review.id);
+      setReviews((current) =>
+        current.map((item) =>
+          item.id === review.id ? { ...item, ...likeState } : item,
+        ),
+      );
+    } catch (error) {
+      if (isAccountLockedError(error)) return;
+      Alert.alert(
+        "Chưa cập nhật lượt thích",
+        "Vui lòng đăng nhập và thử lại.",
+      );
+    } finally {
+      likingReviewIdsRef.current.delete(review.id);
+      setLikingReviewIds((current) => {
+        const next = new Set(current);
+        next.delete(review.id);
+        return next;
+      });
+    }
   };
 
   const renderSingleReviewCard = (
@@ -492,6 +565,30 @@ export default function PlaceDetailSheet({
         ) : (
           <View style={styles.reviewFooterRow}>
             <TouchableOpacity
+              style={styles.likeActionBtn}
+              activeOpacity={0.75}
+              disabled={likingReviewIds.has(rev.id)}
+              onPress={() => void handleToggleLike(rev)}
+              accessibilityRole="button"
+              accessibilityLabel={
+                rev.likedByMe ? "Bỏ thích bình luận" : "Thích bình luận"
+              }
+            >
+              <Ionicons
+                name={rev.likedByMe ? "heart" : "heart-outline"}
+                size={15}
+                color={rev.likedByMe ? "#DC2626" : "#6B7280"}
+              />
+              <Text
+                style={[
+                  styles.likeActionText,
+                  rev.likedByMe && styles.likeActionTextActive,
+                ]}
+              >
+                Thích · {rev.likeCount ?? 0}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
               style={styles.replyActionBtn}
               activeOpacity={0.75}
               onPress={() => {
@@ -561,6 +658,17 @@ export default function PlaceDetailSheet({
         </View>
 
         <Text style={styles.addressText}>Địa chỉ: {place.address}</Text>
+        {!!place.category && (
+          <Text style={styles.detailsText}>Danh mục: {place.category}</Text>
+        )}
+        {!!place.caption && (
+          <Text style={styles.detailsText}>{place.caption}</Text>
+        )}
+        {typeof place.price === "number" && place.price > 0 && (
+          <Text style={styles.detailsText}>
+            Giá tham khảo: {place.price.toLocaleString("vi-VN")}đ
+          </Text>
+        )}
 
         <TouchableOpacity
           style={styles.directionsBtn}
@@ -597,7 +705,7 @@ export default function PlaceDetailSheet({
             ? `Đang trả lời ${replyTarget.authorName || "Người dùng"}`
             : hasRatedAlready
               ? `Bạn đã đánh giá ${myExistingRatingItem?.rating} sao cho món này.`
-              : "Mỗi tài khoản chỉ đánh giá sao 1 lần (1–5 sao). Bạn có thể gửi thêm bình luận hoặc ảnh."}
+              : "Chọn số sao, nhập bình luận và thêm ảnh để gửi đánh giá."}
         </Text>
 
         <View style={styles.formCard}>
@@ -636,7 +744,7 @@ export default function PlaceDetailSheet({
                 );
               })}
               <Text style={styles.selectedStarLabel}>
-                {selectedStars} / 5 sao
+                {selectedStars ? `${selectedStars} / 5 sao` : "Chọn số sao"}
               </Text>
             </View>
           )}
@@ -752,7 +860,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     top: 0,
-    height: SCREEN_HEIGHT,
+    height: SHEET_HEIGHT,
     backgroundColor: "#FFFFFF",
     borderTopLeftRadius: 26,
     borderTopRightRadius: 26,
@@ -810,7 +918,7 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: 20,
-    paddingBottom: 140,
+    paddingBottom: 24,
   },
   coverImage: {
     width: "100%",
@@ -844,6 +952,11 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: "#666",
     marginBottom: 10,
+  },
+  detailsText: {
+    fontSize: 14,
+    color: "#374151",
+    marginBottom: 8,
   },
   pendingBadge: {
     flexDirection: "row",
@@ -1125,7 +1238,23 @@ const styles = StyleSheet.create({
   reviewFooterRow: {
     flexDirection: "row",
     justifyContent: "flex-start",
+    alignItems: "center",
+    gap: 18,
     marginTop: 8,
+  },
+  likeActionBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingVertical: 2,
+  },
+  likeActionText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#6B7280",
+  },
+  likeActionTextActive: {
+    color: "#DC2626",
   },
   replyActionBtn: {
     flexDirection: "row",

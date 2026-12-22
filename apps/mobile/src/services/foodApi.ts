@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 import { Platform } from "react-native";
+import { AccountLockedError, handleAccountLocked } from "./api";
 
 const GATEWAY_PORT = "3000";
 
@@ -92,6 +93,8 @@ export interface PostReviewItem {
   comment?: string | null;
   imageUrl?: string | null;
   parentId?: string | null;
+  likeCount?: number;
+  likedByMe?: boolean;
   moderationStatus?: ModerationStatus;
   createdAt: string;
   updatedAt?: string;
@@ -101,6 +104,12 @@ export interface PostReviewsResponse {
   reviews: PostReviewItem[];
   reviewCount: number;
   avgRating: number;
+}
+
+export interface PostReviewLikeResult {
+  reviewId: string;
+  likeCount: number;
+  likedByMe: boolean;
 }
 
 export interface UpsertPostReviewPayload {
@@ -115,6 +124,88 @@ export interface RankedFoodPostItem extends FoodPostItem {
   reviewCount: number;
   avgRating: number;
   bayesScore: number;
+}
+
+export interface PostImageSource {
+  uri: string;
+  fileName?: string | null;
+  mimeType?: string | null;
+  fileSize?: number | null;
+}
+
+export class PostImageValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PostImageValidationError";
+  }
+}
+
+const MAX_POST_IMAGE_SIZE = 25 * 1024 * 1024;
+const IMAGE_UPLOAD_RETRY_MESSAGE =
+  "Không thể tải ảnh lên lúc này. Vui lòng kiểm tra kết nối mạng và thử lại.";
+
+export function validatePostImage(image: PostImageSource): void {
+  if (!image.uri?.trim()) {
+    throw new PostImageValidationError("Vui lòng chọn ảnh hợp lệ.");
+  }
+
+  if (
+    typeof image.fileSize === "number" &&
+    Number.isFinite(image.fileSize) &&
+    image.fileSize > MAX_POST_IMAGE_SIZE
+  ) {
+    throw new PostImageValidationError(
+      "Ảnh không được lớn hơn 25 MB. Vui lòng chọn ảnh khác.",
+    );
+  }
+
+  const rawMimeType = image.mimeType?.toLowerCase().split(";")[0].trim();
+  const mimeType = rawMimeType === "image/jpg" ? "image/jpeg" : rawMimeType;
+  const fileName =
+    image.fileName || image.uri.split("/").pop()?.split("?")[0] || "";
+  const extension = fileName.includes(".")
+    ? fileName.split(".").pop()?.toLowerCase()
+    : "";
+  const mimeByExtension: Record<string, string> = {
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    png: "image/png",
+    webp: "image/webp",
+  };
+  const resolvedMimeType = mimeType || mimeByExtension[extension || ""];
+
+  if (
+    !resolvedMimeType ||
+    !Object.values(mimeByExtension).includes(resolvedMimeType) ||
+    (extension && mimeByExtension[extension] !== resolvedMimeType)
+  ) {
+    throw new PostImageValidationError("Chỉ hỗ trợ ảnh JPG, PNG hoặc WebP.");
+  }
+}
+
+async function createRequestError(
+  payload: unknown,
+  fallback: string,
+): Promise<Error> {
+  const data = payload as { code?: unknown; message?: unknown } | null;
+  const message =
+    typeof data?.message === "string" ? data.message : fallback;
+  if (data?.code === "ACCOUNT_LOCKED") {
+    await handleAccountLocked(message);
+    return new AccountLockedError(message);
+  }
+  return new Error(message);
+}
+
+async function createFriendlyRequestError(
+  payload: unknown,
+  fallback: string,
+): Promise<Error> {
+  const data = payload as { code?: unknown } | null;
+  if (data?.code === "ACCOUNT_LOCKED") {
+    return createRequestError(payload, fallback);
+  }
+  return new Error(fallback);
 }
 
 async function getToken(explicitToken?: string): Promise<string> {
@@ -138,27 +229,38 @@ function normalizeFileUri(uri: string): string {
   return `file://${trimmed.replace(/^\/+/, "")}`;
 }
 
-function inferMimeType(fileName: string): {
+function inferMimeType(image: PostImageSource): {
   cleanName: string;
   mimeType: string;
 } {
+  const fileName =
+    image.fileName || image.uri.split("/").pop()?.split("?")[0] || "food";
   const rawExt = fileName.includes(".")
     ? fileName.split(".").pop()?.toLowerCase() || ""
     : "";
+  const rawMimeType = image.mimeType?.toLowerCase().split(";")[0].trim();
+  const mimeType = rawMimeType === "image/jpg" ? "image/jpeg" : rawMimeType;
 
-  if (rawExt === "png") {
-    return { cleanName: fileName, mimeType: "image/png" };
-  }
-  if (rawExt === "webp") {
-    return { cleanName: fileName, mimeType: "image/webp" };
-  }
-  if (rawExt === "jpg" || rawExt === "jpeg") {
-    return { cleanName: fileName, mimeType: "image/jpeg" };
-  }
+  const formats = {
+    "image/jpeg": { extension: "jpg", mimeType: "image/jpeg" },
+    "image/png": { extension: "png", mimeType: "image/png" },
+    "image/webp": { extension: "webp", mimeType: "image/webp" },
+  } as const;
+  const mimeFromExtension =
+    rawExt === "png"
+      ? "image/png"
+      : rawExt === "webp"
+        ? "image/webp"
+        : rawExt === "jpg" || rawExt === "jpeg"
+          ? "image/jpeg"
+          : null;
+  const format =
+    formats[(mimeType || mimeFromExtension) as keyof typeof formats];
+  const baseName = fileName.replace(/\.[^.]+$/, "") || "food";
 
   return {
-    cleanName: `${fileName || "food"}.jpg`,
-    mimeType: "image/jpeg",
+    cleanName: `${baseName}.${format.extension}`,
+    mimeType: format.mimeType,
   };
 }
 
@@ -178,7 +280,10 @@ export async function fetchNotifications(
 
   const json = await res.json().catch(() => ({}));
   if (!res.ok || json?.success === false) {
-    throw new Error(json?.message || "Không tải được danh sách thông báo.");
+    throw await createRequestError(
+      json,
+      "Không tải được danh sách thông báo.",
+    );
   }
 
   const data = json?.data || {};
@@ -191,53 +296,76 @@ export async function fetchNotifications(
 export async function markNotificationRead(
   notificationId: string,
   explicitToken?: string,
-): Promise<void> {
+): Promise<boolean> {
   const cleanId = notificationId.trim();
-  if (!cleanId) return;
+  if (!cleanId) return false;
 
   const token = await getToken(explicitToken);
-  if (!token) return;
+  if (!token) return false;
 
-  await fetch(
-    `${API_BASE_URL}/notifications/${encodeURIComponent(cleanId)}/read`,
-    {
+  try {
+    const response = await fetch(
+      `${API_BASE_URL}/notifications/${encodeURIComponent(cleanId)}/read`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+      },
+    );
+    const json = await response.json().catch(() => ({}));
+    if (!response.ok || json?.success === false) {
+      if (json?.code === "ACCOUNT_LOCKED") {
+        await handleAccountLocked(json.message);
+        return true;
+      }
+    }
+  } catch (error) {
+    if (error instanceof AccountLockedError) {
+      throw error;
+    }
+  }
+  return false;
+}
+
+export async function markAllNotificationsRead(
+  explicitToken?: string,
+): Promise<boolean> {
+  const token = await getToken(explicitToken);
+  if (!token) return false;
+
+  try {
+    const response = await fetch(`${API_BASE_URL}/notifications/read-all`, {
       method: "PATCH",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${token}`,
       },
-    },
-  ).catch(() => undefined);
-}
-
-export async function markAllNotificationsRead(
-  explicitToken?: string,
-): Promise<void> {
-  const token = await getToken(explicitToken);
-  if (!token) return;
-
-  await fetch(`${API_BASE_URL}/notifications/read-all`, {
-    method: "PATCH",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
-  }).catch(() => undefined);
+    });
+    const json = await response.json().catch(() => ({}));
+    if (!response.ok || json?.success === false) {
+      if (json?.code === "ACCOUNT_LOCKED") {
+        await handleAccountLocked(json.message);
+        return true;
+      }
+    }
+    return false;
+  } catch (error) {
+    if (error instanceof AccountLockedError) throw error;
+  }
+  return false;
 }
 
 export async function uploadPostImage(
-  imageUri: string,
+  image: PostImageSource,
   explicitToken?: string,
 ): Promise<string> {
-  if (!imageUri || !imageUri.trim()) {
-    throw new Error("Đường dẫn ảnh không hợp lệ.");
-  }
+  validatePostImage(image);
 
   const token = await getToken(explicitToken);
-  const normalizedUri = normalizeFileUri(imageUri);
-  const rawName =
-    normalizedUri.split("/").pop()?.split("?")[0] || `food_${Date.now()}.jpg`;
-  const { cleanName, mimeType } = inferMimeType(rawName);
+  const normalizedUri = normalizeFileUri(image.uri);
+  const { cleanName, mimeType } = inferMimeType(image);
 
   const formData = new FormData();
   const rnFilePart = {
@@ -257,7 +385,7 @@ export async function uploadPostImage(
       xhr.setRequestHeader("Authorization", `Bearer ${token}`);
     }
 
-    xhr.onload = () => {
+    xhr.onload = async () => {
       let parsed: any = null;
       try {
         parsed = xhr.responseText ? JSON.parse(xhr.responseText) : null;
@@ -272,24 +400,21 @@ export async function uploadPostImage(
           resolve(String(imageUrl));
           return;
         }
-        reject(new Error(parsed?.message || "Server không trả về imageUrl."));
+        reject(new Error(IMAGE_UPLOAD_RETRY_MESSAGE));
         return;
       }
 
-      reject(
-        new Error(
-          parsed?.message || `Tải ảnh lên thất bại (HTTP ${xhr.status}).`,
-        ),
-      );
+      if (parsed?.code === "ACCOUNT_LOCKED") {
+        reject(await createRequestError(parsed, IMAGE_UPLOAD_RETRY_MESSAGE));
+        return;
+      }
+      reject(new Error(IMAGE_UPLOAD_RETRY_MESSAGE));
     };
 
-    xhr.onerror = () => {
-      reject(
-        new Error(
-          `Không thể kết nối tới ${uploadUrl}. Kiểm tra api-gateway / media-service và địa chỉ mạng.`,
-        ),
-      );
-    };
+    xhr.onerror = () => reject(new Error(IMAGE_UPLOAD_RETRY_MESSAGE));
+    xhr.ontimeout = () => reject(new Error(IMAGE_UPLOAD_RETRY_MESSAGE));
+    xhr.onabort = () => reject(new Error(IMAGE_UPLOAD_RETRY_MESSAGE));
+    xhr.timeout = 60000;
 
     xhr.send(formData as any);
   });
@@ -306,18 +431,28 @@ export async function createFoodPost(
     );
   }
 
-  const res = await fetch(`${API_BASE_URL}/posts`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify(payload),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE_URL}/posts`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    throw new Error(
+      "Không thể kết nối để đăng món ăn. Vui lòng kiểm tra mạng và thử lại.",
+    );
+  }
 
-  const json = await res.json();
+  const json = await res.json().catch(() => ({}));
   if (!res.ok || !json.success) {
-    throw new Error(json.message || "Lưu bài đăng thất bại");
+    throw await createFriendlyRequestError(
+      json,
+      "Không thể đăng món ăn lúc này. Vui lòng thử lại.",
+    );
   }
   return json.data as FoodPostItem;
 }
@@ -338,7 +473,7 @@ export async function fetchMyPosts(
 
   const json = await res.json();
   if (!res.ok || !json.success) {
-    throw new Error(json.message || "Không tải được bài đăng cá nhân");
+    throw await createRequestError(json, "Không tải được bài đăng cá nhân");
   }
   return (json.data || []) as FoodPostItem[];
 }
@@ -420,7 +555,7 @@ export async function deleteFoodPost(
 
   const json = await res.json().catch(() => ({}));
   if (!res.ok || json?.success === false) {
-    throw new Error(json?.message || "Xóa bài đăng thất bại");
+    throw await createRequestError(json, "Xóa bài đăng thất bại");
   }
 }
 
@@ -441,7 +576,10 @@ export async function fetchPostReviews(
   const json = await res.json().catch(() => ({}));
 
   if (!res.ok || json?.success === false) {
-    throw new Error(json?.message || "Không tải được danh sách đánh giá.");
+    throw await createRequestError(
+      json,
+      "Không tải được danh sách đánh giá.",
+    );
   }
 
   const data = json?.data || {};
@@ -449,6 +587,45 @@ export async function fetchPostReviews(
     reviews: (data.reviews || []) as PostReviewItem[],
     reviewCount: Number(data.reviewCount ?? 0),
     avgRating: Number(data.avgRating ?? 0),
+  };
+}
+
+export async function togglePostReviewLike(
+  postId: string,
+  reviewId: string,
+  explicitToken?: string,
+): Promise<PostReviewLikeResult> {
+  const cleanPostId = postId.trim();
+  const cleanReviewId = reviewId.trim();
+  if (!cleanPostId || !cleanReviewId) {
+    throw new Error("Thiếu mã bài đăng hoặc mã đánh giá.");
+  }
+
+  const token = await getToken(explicitToken);
+  if (!token) {
+    throw new Error("Vui lòng đăng nhập để thích bình luận.");
+  }
+
+  const res = await fetch(
+    `${API_BASE_URL}/posts/${encodeURIComponent(cleanPostId)}/reviews/${encodeURIComponent(cleanReviewId)}/like`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+    },
+  );
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json?.success === false) {
+    throw await createRequestError(json, "Không thể cập nhật lượt thích.");
+  }
+
+  const data = json?.data || {};
+  return {
+    reviewId: String(data.reviewId || cleanReviewId),
+    likeCount: Number(data.likeCount ?? 0),
+    likedByMe: Boolean(data.likedByMe),
   };
 }
 
@@ -469,21 +646,31 @@ export async function upsertPostReview(
     );
   }
 
-  const res = await fetch(
-    `${API_BASE_URL}/posts/${encodeURIComponent(cleanId)}/reviews`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
+  let res: Response;
+  try {
+    res = await fetch(
+      `${API_BASE_URL}/posts/${encodeURIComponent(cleanId)}/reviews`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
       },
-      body: JSON.stringify(payload),
-    },
-  );
+    );
+  } catch {
+    throw new Error(
+      "Không thể kết nối để gửi đánh giá. Vui lòng kiểm tra mạng và thử lại.",
+    );
+  }
 
   const json = await res.json().catch(() => ({}));
   if (!res.ok || json?.success === false) {
-    throw new Error(json?.message || "Không thể gửi đánh giá.");
+    throw await createFriendlyRequestError(
+      json,
+      "Không thể gửi đánh giá lúc này. Vui lòng thử lại.",
+    );
   }
 
   return json.data as PostReviewItem;
@@ -520,7 +707,7 @@ export async function deletePostReview(
 
   const json = await res.json().catch(() => ({}));
   if (!res.ok || json?.success === false) {
-    throw new Error(json?.message || "Xóa đánh giá thất bại.");
+    throw await createRequestError(json, "Xóa đánh giá thất bại.");
   }
 }
 

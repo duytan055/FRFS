@@ -8,6 +8,12 @@ import { sendOtpEmail } from "./mail.service";
 
 const OTP_TTL_SECONDS = 5 * 60; // 300 giây = 5 phút
 const OTP_EXPIRES_MINUTES = 5;
+const OTP_MAX_FAILED_ATTEMPTS = 5;
+const OTP_LOCK_SECONDS = 15 * 60;
+const MIN_EMAIL_LENGTH = 6;
+const MAX_EMAIL_LENGTH = 100;
+const MAX_PASSWORD_LENGTH = 50;
+const MAX_PASSWORD_BYTES = 72;
 
 const googleClient = new OAuth2Client();
 
@@ -65,6 +71,72 @@ export const normalizeOtpPurpose = (purpose?: string): OtpPurpose => {
 const buildOtpKey = (email: string, purpose: OtpPurpose): string =>
   `otp:${purpose}:${normalizeEmail(email)}`;
 
+const buildOtpAttemptKey = (email: string, purpose: OtpPurpose): string =>
+  `otp:attempts:${purpose}:${normalizeEmail(email)}`;
+
+const buildOtpLockKey = (email: string, purpose: OtpPurpose): string =>
+  `otp:lock:${purpose}:${normalizeEmail(email)}`;
+
+const createAccountLockedError = (): Error & { code: string } =>
+  Object.assign(new Error("Tài khoản của bạn đã bị khóa"), {
+    code: "ACCOUNT_LOCKED",
+  });
+
+const createOtpLockedError = (): Error & { code: string } =>
+  Object.assign(
+    new Error(
+      "Bạn đã nhập sai mã OTP quá nhiều lần. Vui lòng thử lại sau 15 phút.",
+    ),
+    { code: "OTP_TEMPORARILY_LOCKED" },
+  );
+
+const createCredentialValidationError = (
+  message: string,
+): Error & { code: string } =>
+  Object.assign(new Error(message), { code: "INVALID_AUTH_INPUT" });
+
+const validateCredentials = (email: string, password: string): string => {
+  if (
+    typeof email !== "string" ||
+    !email.trim() ||
+    email.trim().length < MIN_EMAIL_LENGTH ||
+    email.trim().length > MAX_EMAIL_LENGTH
+  ) {
+    throw createCredentialValidationError("Email không hợp lệ");
+  }
+  const normalizedEmail = normalizeEmail(email);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+    throw createCredentialValidationError("Email không hợp lệ");
+  }
+  if (
+    typeof password !== "string" ||
+    password.length < 6 ||
+    password.length > MAX_PASSWORD_LENGTH ||
+    Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES
+  ) {
+    throw createCredentialValidationError(
+      "Mật khẩu phải có từ 6 đến 50 ký tự",
+    );
+  }
+  return normalizedEmail;
+};
+
+const validateNewPassword = (
+  password: string,
+  minimumLength = 8,
+  label = "Mật khẩu",
+): void => {
+  if (typeof password !== "string" || password.length < minimumLength) {
+    throw new Error(`${label} phải có ít nhất ${minimumLength} ký tự`);
+  }
+  if (password.length > MAX_PASSWORD_LENGTH) {
+    throw new Error(`${label} không được vượt quá 50 ký tự`);
+  }
+  if (Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES) {
+    throw new Error("Mật khẩu không được vượt quá 72 byte");
+  }
+};
+
 const saveOtpWithTtl = async (
   email: string,
   purpose: OtpPurpose,
@@ -93,13 +165,41 @@ const verifyAndConsumeOtp = async (
   purpose: OtpPurpose,
   code: string,
 ): Promise<boolean> => {
-  const key = buildOtpKey(email, purpose);
-  const storedCode = await redis.get(key);
-  if (!storedCode || storedCode !== code.trim()) {
-    return false;
+  const result = Number(
+    await redis.eval(
+      `
+      if redis.call("EXISTS", KEYS[3]) == 1 then
+        return -1
+      end
+      local storedCode = redis.call("GET", KEYS[1])
+      if storedCode and storedCode == ARGV[1] then
+        redis.call("DEL", KEYS[1], KEYS[2], KEYS[3])
+        return 1
+      end
+      local attempts = redis.call("INCR", KEYS[2])
+      if attempts == 1 then
+        redis.call("EXPIRE", KEYS[2], tonumber(ARGV[2]))
+      end
+      if attempts >= tonumber(ARGV[3]) then
+        redis.call("SET", KEYS[3], "1", "EX", tonumber(ARGV[2]))
+        return -1
+      end
+      return 0
+      `,
+      3,
+      buildOtpKey(email, purpose),
+      buildOtpAttemptKey(email, purpose),
+      buildOtpLockKey(email, purpose),
+      code.trim(),
+      OTP_LOCK_SECONDS,
+      OTP_MAX_FAILED_ATTEMPTS,
+    ),
+  );
+
+  if (result === -1) {
+    throw createOtpLockedError();
   }
-  await redis.del(key);
-  return true;
+  return result === 1;
 };
 
 const generateOtpCode = (): string => {
@@ -139,15 +239,10 @@ export const registerUser = async (
   password: string,
   fullName: string,
 ) => {
-  const normalizedEmail = normalizeEmail(email);
+  const normalizedEmail = validateCredentials(email, password);
   const trimmedName = fullName.trim();
 
-  if (!normalizedEmail.includes("@")) {
-    throw new Error("Email không hợp lệ");
-  }
-  if (password.length < 6) {
-    throw new Error("Mật khẩu phải có ít nhất 6 ký tự");
-  }
+  validateNewPassword(password);
   if (!trimmedName) {
     throw new Error("Vui lòng nhập họ tên");
   }
@@ -217,7 +312,7 @@ export const verifyOtpAndActivate = async (
     throw new Error("Không tìm thấy tài khoản");
   }
   if (user.status === "LOCKED") {
-    throw new Error("Tài khoản của bạn đã bị khóa");
+    throw createAccountLockedError();
   }
 
   const updatedUser =
@@ -262,17 +357,20 @@ export const resendOtp = async (email: string, purposeInput?: string) => {
 };
 
 export const loginUser = async (email: string, password: string) => {
-  const normalizedEmail = normalizeEmail(email);
+  const normalizedEmail = validateCredentials(email, password);
   const user = await prisma.user.findUnique({
     where: { email: normalizedEmail },
     include: { profile: true },
   });
 
-  if (!user || !user.passwordHash) {
+  if (!user) {
     throw new Error("Email hoặc mật khẩu không chính xác");
   }
   if (user.status === "LOCKED") {
-    throw new Error("Tài khoản của bạn đã bị khóa");
+    throw createAccountLockedError();
+  }
+  if (!user.passwordHash) {
+    throw new Error("Email hoặc mật khẩu không chính xác");
   }
 
   const passwordMatched = await bcrypt.compare(password, user.passwordHash);
@@ -364,9 +462,7 @@ export const resetPasswordWithToken = async (
   resetToken: string,
   newPassword: string,
 ) => {
-  if (newPassword.length < 6) {
-    throw new Error("Mật khẩu mới phải có ít nhất 6 ký tự");
-  }
+  validateNewPassword(newPassword, 6, "Mật khẩu mới");
 
   const payload = jwt.verify(resetToken, getJwtSecret()) as {
     userId: string;
@@ -421,9 +517,7 @@ export const confirmChangePassword = async (
   code: string,
   newPassword: string,
 ) => {
-  if (newPassword.length < 6) {
-    throw new Error("Mật khẩu mới phải có ít nhất 6 ký tự");
-  }
+  validateNewPassword(newPassword, 6, "Mật khẩu mới");
 
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user || !user.email) {

@@ -11,6 +11,7 @@ import {
   Platform,
   ActivityIndicator,
   Alert,
+  Linking,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -23,10 +24,15 @@ import {
   fetchFoodPostById,
   fetchPostReviews,
   FoodPostItem,
+  PostImageSource,
+  PostImageValidationError,
   PostReviewItem,
   uploadPostImage,
   upsertPostReview,
+  togglePostReviewLike,
+  validatePostImage,
 } from "../src/services/foodApi";
+import { isAccountLockedError } from "../src/services/api";
 
 function getItemId(item: any): string {
   return String(item?.id || item?._id || item?.postId || "").trim();
@@ -48,9 +54,20 @@ export default function FoodDetailScreen() {
 
   const [currentUserId, setCurrentUserId] = useState<string>("");
   const [text, setText] = useState<string>("");
-  const [selectedRating, setSelectedRating] = useState<number>(5);
-  const [pickedImageUri, setPickedImageUri] = useState<string>("");
+  const [selectedRating, setSelectedRating] = useState<number>(0);
+  const [pickedImage, setPickedImage] = useState<PostImageSource | null>(null);
   const [replyTarget, setReplyTarget] = useState<PostReviewItem | null>(null);
+  const [likingReviewIds, setLikingReviewIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const likingReviewIdsRef = useRef(new Set<string>());
+  const hasRatedAlready = reviews.some(
+    (review) =>
+      review.userId === currentUserId &&
+      typeof review.rating === "number" &&
+      review.rating >= 1 &&
+      review.rating <= 5,
+  );
 
   useEffect(() => {
     void AsyncStorage.getItem("userId").then((uid) => {
@@ -65,6 +82,23 @@ export default function FoodDetailScreen() {
       router.replace("/(tabs)");
     }
   }, [router]);
+
+  const handleDirections = useCallback(async () => {
+    if (!post) return;
+    const hasCoordinates =
+      Number.isFinite(post.latitude) && Number.isFinite(post.longitude);
+    const destination = hasCoordinates
+      ? `${post.latitude},${post.longitude}`
+      : post.address || post.name;
+    const url = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
+      destination,
+    )}&travelmode=driving`;
+    try {
+      await Linking.openURL(url);
+    } catch {
+      Alert.alert("Không thể mở bản đồ", "Vui lòng thử lại sau.");
+    }
+  }, [post]);
 
   const loadDetail = useCallback(async () => {
     if (!postId) {
@@ -101,7 +135,11 @@ export default function FoodDetailScreen() {
         setAvgRating(0);
       }
     } catch (err: any) {
-      Alert.alert("Lỗi", err?.message || "Không tải được chi tiết món ăn.");
+      if (isAccountLockedError(err)) return;
+      Alert.alert(
+        "Không tải được thông tin",
+        "Vui lòng kiểm tra kết nối mạng rồi thử lại.",
+      );
     } finally {
       setLoading(false);
     }
@@ -121,21 +159,38 @@ export default function FoodDetailScreen() {
   };
 
   const handlePickImage = async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
-      Alert.alert("Thông báo", "Cần cấp quyền truy cập thư viện ảnh.");
-      return;
-    }
+    try {
+      const permission =
+        await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert("Thông báo", "Cần cấp quyền truy cập thư viện ảnh.");
+        return;
+      }
 
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      allowsEditing: true,
-      quality: 0.8,
-    });
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        quality: 0.8,
+      });
 
-    if (!result.canceled && result.assets?.[0]?.uri) {
-      setPickedImageUri(result.assets[0].uri);
-      focusComposer();
+      const asset = result.assets?.[0];
+      if (!result.canceled && asset?.uri) {
+        validatePostImage(asset);
+        setPickedImage({
+          uri: asset.uri,
+          fileName: asset.fileName,
+          mimeType: asset.mimeType,
+          fileSize: asset.fileSize,
+        });
+        focusComposer();
+      }
+    } catch (error) {
+      Alert.alert(
+        "Ảnh chưa hợp lệ",
+        error instanceof PostImageValidationError
+          ? error.message
+          : "Không thể chọn ảnh. Vui lòng kiểm tra quyền truy cập rồi thử lại.",
+      );
     }
   };
 
@@ -143,37 +198,62 @@ export default function FoodDetailScreen() {
     if (!postId || submitting) return;
 
     const cleanComment = text.trim();
-    const ratingToSend = replyTarget ? null : selectedRating || 5;
+    const ratingToSend =
+      replyTarget || hasRatedAlready ? null : selectedRating;
 
-    if (!cleanComment && !pickedImageUri && !ratingToSend) {
+    if (!cleanComment) {
+      Alert.alert("Thiếu bình luận", "Vui lòng nhập nội dung bình luận.");
+      return;
+    }
+    if (!pickedImage) {
+      Alert.alert("Thiếu ảnh", "Vui lòng chọn ảnh cho đánh giá hoặc bình luận.");
+      return;
+    }
+    if (!replyTarget && !hasRatedAlready && !ratingToSend) {
+      Alert.alert("Chưa chọn số sao", "Vui lòng chọn số sao từ 1 đến 5.");
       return;
     }
 
     setSubmitting(true);
     try {
-      let uploadedUrl: string | null = null;
-      if (pickedImageUri) {
-        uploadedUrl = await uploadPostImage(pickedImageUri);
+      let uploadedUrl: string;
+      try {
+        uploadedUrl = await uploadPostImage(pickedImage);
+      } catch (err: any) {
+        if (isAccountLockedError(err)) return;
+        Alert.alert(
+          "Tải ảnh chưa thành công",
+          "Không thể tải ảnh lên lúc này. Vui lòng kiểm tra kết nối mạng và thử lại.",
+          [
+            { text: "Để sau", style: "cancel" },
+            { text: "Thử lại", onPress: () => void handleSubmit() },
+          ],
+        );
+        return;
       }
 
       await upsertPostReview(postId, {
         rating: ratingToSend,
-        comment: cleanComment || null,
+        comment: cleanComment,
         imageUrl: uploadedUrl,
         parentId: replyTarget?.id || null,
       });
 
       setText("");
-      setPickedImageUri("");
+      setPickedImage(null);
       setReplyTarget(null);
-      setSelectedRating(5);
+      setSelectedRating(0);
 
       const latest = await fetchPostReviews(postId);
       setReviews(latest.reviews);
       setReviewCount(latest.reviewCount);
       setAvgRating(latest.avgRating);
     } catch (err: any) {
-      Alert.alert("Lỗi", err?.message || "Không gửi được đánh giá/bình luận.");
+      if (isAccountLockedError(err)) return;
+      Alert.alert(
+        "Chưa gửi được bình luận",
+        "Vui lòng kiểm tra kết nối và thử gửi lại.",
+      );
     } finally {
       setSubmitting(false);
     }
@@ -188,8 +268,59 @@ export default function FoodDetailScreen() {
       setReviewCount(latest.reviewCount);
       setAvgRating(latest.avgRating);
     } catch (err: any) {
-      Alert.alert("Lỗi", err?.message || "Không xóa được bình luận.");
+      if (isAccountLockedError(err)) return;
+      Alert.alert("Chưa xóa được bình luận", "Vui lòng thử lại sau.");
     }
+  };
+
+  const handleToggleLike = async (review: PostReviewItem) => {
+    if (!postId || review.moderationStatus === "PENDING") return;
+    if (likingReviewIdsRef.current.has(review.id)) return;
+
+    likingReviewIdsRef.current.add(review.id);
+    setLikingReviewIds((current) => new Set(current).add(review.id));
+    try {
+      const likeState = await togglePostReviewLike(postId, review.id);
+      setReviews((current) =>
+        current.map((item) =>
+          item.id === review.id ? { ...item, ...likeState } : item,
+        ),
+      );
+    } catch (error) {
+      if (isAccountLockedError(error)) return;
+      Alert.alert(
+        "Chưa cập nhật lượt thích",
+        "Vui lòng đăng nhập và thử lại.",
+      );
+    } finally {
+      likingReviewIdsRef.current.delete(review.id);
+      setLikingReviewIds((current) => {
+        const next = new Set(current);
+        next.delete(review.id);
+        return next;
+      });
+    }
+  };
+
+  const renderLikeButton = (review: PostReviewItem) => {
+    if (review.moderationStatus === "PENDING") return null;
+    const likedByMe = Boolean(review.likedByMe);
+    return (
+      <TouchableOpacity
+        style={styles.likeButton}
+        disabled={likingReviewIds.has(review.id)}
+        onPress={() => void handleToggleLike(review)}
+        accessibilityRole="button"
+        accessibilityLabel={likedByMe ? "Bỏ thích bình luận" : "Thích bình luận"}
+      >
+        <Ionicons
+          name={likedByMe ? "heart" : "heart-outline"}
+          size={15}
+          color={likedByMe ? "#DC2626" : "#6B7280"}
+        />
+        <Text style={styles.likeText}>{review.likeCount ?? 0}</Text>
+      </TouchableOpacity>
+    );
   };
 
   const rootReviews = reviews.filter((r) => !r.parentId);
@@ -223,7 +354,7 @@ export default function FoodDetailScreen() {
     );
   }
 
-  const displayRating = avgRating > 0 ? avgRating : Number(post.rating || 5);
+  const displayRating = avgRating > 0 ? avgRating : Number(post.rating || 0);
 
   return (
     <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
@@ -269,9 +400,25 @@ export default function FoodDetailScreen() {
           {!!post.address && (
             <Text style={styles.addressText}>{post.address}</Text>
           )}
+          {!!post.category && (
+            <Text style={styles.categoryText}>Danh mục: {post.category}</Text>
+          )}
+          {typeof post.price === "number" && (
+            <Text style={styles.priceText}>
+              Giá tham khảo: {post.price.toLocaleString("vi-VN")}đ
+            </Text>
+          )}
           {!!post.caption && (
             <Text style={styles.captionText}>{post.caption}</Text>
           )}
+          <TouchableOpacity
+            style={styles.directionsButton}
+            activeOpacity={0.8}
+            onPress={() => void handleDirections()}
+          >
+            <Ionicons name="navigate" size={18} color="#FFFFFF" />
+            <Text style={styles.directionsButtonText}>Chỉ đường</Text>
+          </TouchableOpacity>
 
           <Text style={styles.sectionTitle}>Đánh giá và bình luận</Text>
 
@@ -312,6 +459,7 @@ export default function FoodDetailScreen() {
                       )}
 
                       <View style={styles.actionRow}>
+                        {renderLikeButton(item)}
                         <TouchableOpacity onPress={() => focusComposer(item)}>
                           <Text style={styles.actionText}>Trả lời</Text>
                         </TouchableOpacity>
@@ -345,6 +493,7 @@ export default function FoodDetailScreen() {
                               />
                             )}
                             <View style={styles.actionRow}>
+                              {renderLikeButton(reply)}
                               <TouchableOpacity
                                 onPress={() => focusComposer(item)}
                               >
@@ -383,19 +532,19 @@ export default function FoodDetailScreen() {
             </View>
           )}
 
-          {!!pickedImageUri && (
+          {!!pickedImage && (
             <View style={styles.previewRow}>
               <Image
-                source={{ uri: pickedImageUri }}
+                source={{ uri: pickedImage.uri }}
                 style={styles.pickedPreview}
               />
-              <TouchableOpacity onPress={() => setPickedImageUri("")}>
+              <TouchableOpacity onPress={() => setPickedImage(null)}>
                 <Ionicons name="close-circle" size={20} color="#DC2626" />
               </TouchableOpacity>
             </View>
           )}
 
-          {!replyTarget && (
+          {!replyTarget && !hasRatedAlready && (
             <View style={styles.starSelectorRow}>
               {[1, 2, 3, 4, 5].map((star) => (
                 <TouchableOpacity
@@ -410,7 +559,9 @@ export default function FoodDetailScreen() {
                   />
                 </TouchableOpacity>
               ))}
-              <Text style={styles.starHint}>{selectedRating} sao</Text>
+              <Text style={styles.starHint}>
+                {selectedRating ? `${selectedRating} sao` : "Chọn số sao"}
+              </Text>
             </View>
           )}
 
@@ -429,7 +580,9 @@ export default function FoodDetailScreen() {
               placeholder={
                 replyTarget
                   ? `Trả lời ${replyTarget.authorName || "..."}`
-                  : "Thêm đánh giá...."
+                  : hasRatedAlready
+                    ? "Viết bình luận nối tiếp..."
+                    : "Viết bình luận đánh giá..."
               }
               placeholderTextColor="#888"
               value={text}
@@ -495,7 +648,26 @@ const styles = StyleSheet.create({
   starsRow: { flexDirection: "row", gap: 2 },
   ratingText: { fontSize: 14, fontWeight: "600", color: "#198762" },
   addressText: { fontSize: 13, color: "#666", marginBottom: 4 },
+  categoryText: { fontSize: 13, color: "#666", marginBottom: 4 },
+  priceText: {
+    color: "#198762",
+    fontSize: 14,
+    fontWeight: "700",
+    marginBottom: 8,
+  },
   captionText: { fontSize: 14, color: "#333", marginBottom: 12 },
+  directionsButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    gap: 7,
+    borderRadius: 20,
+    backgroundColor: "#198762",
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    marginBottom: 8,
+  },
+  directionsButtonText: { color: "#FFFFFF", fontSize: 14, fontWeight: "700" },
   sectionTitle: {
     fontSize: 16,
     fontWeight: "700",
@@ -533,6 +705,8 @@ const styles = StyleSheet.create({
     backgroundColor: "#EEE",
   },
   actionRow: { flexDirection: "row", gap: 16, marginTop: 6 },
+  likeButton: { flexDirection: "row", alignItems: "center", gap: 4 },
+  likeText: { fontSize: 12, fontWeight: "600", color: "#6B7280" },
   actionText: { fontSize: 12, fontWeight: "600", color: "#6B7280" },
   deleteText: { fontSize: 12, fontWeight: "600", color: "#DC2626" },
   replyItem: {

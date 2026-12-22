@@ -14,6 +14,7 @@ import {
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { profileAuthApi } from "../../src/services/auth.service";
+import { isAccountLockedError } from "../../src/services/api";
 
 const RESEND_COOLDOWN_SECONDS = 60;
 
@@ -74,6 +75,7 @@ export default function ChangePasswordScreen() {
         );
       }
     } catch (error: any) {
+      if (isAccountLockedError(error)) return;
       Alert.alert("Lỗi", getErrMsg(error, "Không thể gửi mã OTP lúc này."));
     } finally {
       setLoading(false);
@@ -102,6 +104,7 @@ export default function ChangePasswordScreen() {
         { text: "Xong", onPress: () => router.back() },
       ]);
     } catch (error: any) {
+      if (isAccountLockedError(error)) return;
       Alert.alert(
         "Đổi mật khẩu thất bại",
         getErrMsg(error, "Mã OTP không chính xác hoặc đã hết hạn."),

@@ -1,4 +1,4 @@
-import { Router, Request, Response } from "express";
+import { Router, Request, Response, NextFunction } from "express";
 import multer from "multer";
 import cloudinary from "../config/cloudinary";
 
@@ -6,19 +6,57 @@ const router = Router();
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024 },
+  limits: { fileSize: 25 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
-    if (file.mimetype.startsWith("image/")) {
+    const extension = file.originalname.split(".").pop()?.toLowerCase();
+    const allowedFormats: Record<string, string[]> = {
+      "image/jpeg": ["jpg", "jpeg"],
+      "image/png": ["png"],
+      "image/webp": ["webp"],
+    };
+    if (
+      allowedFormats[file.mimetype]?.includes(extension || "")
+    ) {
       cb(null, true);
-    } else {
-      cb(new Error("Chỉ cho phép tải lên file ảnh"));
+      return;
     }
+    cb(new Error("Chỉ hỗ trợ ảnh JPG, PNG hoặc WebP."));
   },
 });
 
+const handleImageUpload = (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): void => {
+  upload.single("image")(req, res, (error: unknown) => {
+    if (!error) {
+      next();
+      return;
+    }
+
+    if (error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE") {
+      res.status(413).json({
+        success: false,
+        message: "Ảnh không được lớn hơn 25 MB.",
+      });
+      return;
+    }
+    if (error instanceof Error && error.message.startsWith("Chỉ hỗ trợ ảnh")) {
+      res.status(400).json({ success: false, message: error.message });
+      return;
+    }
+    console.error("[MediaService] Image upload validation error:", error);
+    res.status(400).json({
+      success: false,
+      message: "Không thể xử lý ảnh. Vui lòng chọn ảnh khác.",
+    });
+  });
+};
+
 router.post(
   "/upload",
-  upload.single("image"),
+  handleImageUpload,
   async (req: Request, res: Response): Promise<void> => {
     try {
       if (!req.file) {

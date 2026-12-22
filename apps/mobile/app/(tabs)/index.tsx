@@ -14,6 +14,7 @@ import {
   DeviceEventEmitter,
   Modal,
   Pressable,
+  ScrollView,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
@@ -49,6 +50,20 @@ const MIN_RATING_OPTIONS = [
   { label: "4.5★+", value: 4.5 },
 ] as const;
 
+const MAX_DISTANCE_OPTIONS = [
+  { label: "Bất kỳ", value: null },
+  { label: "≤ 1 km", value: 1 },
+  { label: "≤ 5 km", value: 5 },
+  { label: "≤ 10 km", value: 10 },
+] as const;
+
+const MAX_PRICE_OPTIONS = [
+  { label: "Bất kỳ", value: null },
+  { label: "≤ 50.000đ", value: 50000 },
+  { label: "≤ 100.000đ", value: 100000 },
+  { label: "≤ 200.000đ", value: 200000 },
+] as const;
+
 function normalizeVietnamese(input?: string | null): string {
   return String(input || "")
     .normalize("NFD")
@@ -58,6 +73,33 @@ function normalizeVietnamese(input?: string | null): string {
     .toLowerCase()
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function distanceInKm(
+  first: [number, number],
+  second: [number, number],
+): number {
+  const toRadians = (degrees: number) => (degrees * Math.PI) / 180;
+  const [firstLng, firstLat] = first;
+  const [secondLng, secondLat] = second;
+  const latDelta = toRadians(secondLat - firstLat);
+  const lngDelta = toRadians(secondLng - firstLng);
+  const a =
+    Math.sin(latDelta / 2) ** 2 +
+    Math.cos(toRadians(firstLat)) *
+      Math.cos(toRadians(secondLat)) *
+      Math.sin(lngDelta / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function matchesSearch(place: MapPlace, rawQuery: string): boolean {
+  const query = normalizeVietnamese(rawQuery);
+  if (!query) return true;
+  const tokens = query.split(" ").filter(Boolean);
+  const text = normalizeVietnamese(
+    `${place.name} ${place.category || ""} ${place.address || ""}`,
+  );
+  return text.includes(query) || tokens.every((token) => text.includes(token));
 }
 
 function mapPostToPlace(post: FoodPostItem): MapPlace | null {
@@ -72,6 +114,7 @@ function mapPostToPlace(post: FoodPostItem): MapPlace | null {
     userId: post.userId,
     name: post.name,
     category: post.category || "Món ăn",
+    caption: post.caption ?? null,
     likes: "0",
     rating: post.rating ?? 0,
     price: post.price ?? null,
@@ -95,31 +138,50 @@ export default function HomeScreen() {
 
   const [selectedPlace, setSelectedPlace] = useState<PlaceDetail | null>(null);
   const [places, setPlaces] = useState<MapPlace[]>([]);
+  const [loadingPlaces, setLoadingPlaces] = useState<boolean>(true);
   const [focusLocation, setFocusLocation] = useState<MapFocusLocation | null>(
+    null,
+  );
+  const [userLocation, setUserLocation] = useState<[number, number] | null>(
     null,
   );
   const [highlightedPlaceId, setHighlightedPlaceId] = useState<string | null>(
     null,
   );
   const [activeSearchLabel, setActiveSearchLabel] = useState<string>("");
+  const [activeMapSearchQuery, setActiveMapSearchQuery] = useState<string>("");
 
   // State bộ lọc đang áp dụng
   const [selectedCategory, setSelectedCategory] = useState<string>("Tất cả");
   const [minRating, setMinRating] = useState<number>(0);
+  const [maxDistanceKm, setMaxDistanceKm] = useState<number | null>(null);
+  const [maxPrice, setMaxPrice] = useState<number | null>(null);
 
   // State tạm trong modal lọc
   const [filterModalVisible, setFilterModalVisible] = useState<boolean>(false);
   const [draftCategory, setDraftCategory] = useState<string>("Tất cả");
   const [draftMinRating, setDraftMinRating] = useState<number>(0);
+  const [draftMaxDistanceKm, setDraftMaxDistanceKm] = useState<number | null>(
+    null,
+  );
+  const [draftMaxPrice, setDraftMaxPrice] = useState<number | null>(null);
 
   const placesRef = useRef<MapPlace[]>([]);
   placesRef.current = places;
+  const handleUserLocationChange = useCallback(
+    (location: [number, number]) => setUserLocation(location),
+    [],
+  );
 
   const knownPostIdsRef = useRef<Set<string>>(new Set());
   const isFirstLoadRef = useRef(true);
   const handledNavKeyRef = useRef<string | null>(null);
 
-  const hasActiveFilter = selectedCategory !== "Tất cả" || minRating > 0;
+  const hasActiveFilter =
+    selectedCategory !== "Tất cả" ||
+    minRating > 0 ||
+    maxDistanceKm !== null ||
+    maxPrice !== null;
 
   const filteredPlaces = useMemo(() => {
     return places.filter((item) => {
@@ -132,28 +194,63 @@ export default function HomeScreen() {
 
       const ratingVal = Number(item.rating ?? 0);
       const matchRating = ratingVal >= minRating;
+      const priceVal = Number(item.price);
+      const matchPrice =
+        maxPrice === null ||
+        (item.price !== null &&
+          item.price !== undefined &&
+          Number.isFinite(priceVal) &&
+          priceVal <= maxPrice);
+      const matchDistance =
+        maxDistanceKm === null ||
+        (userLocation !== null &&
+          distanceInKm(userLocation, [item.lng, item.lat]) <= maxDistanceKm);
 
-      return matchCat && matchRating;
+      return (
+        matchCat &&
+        matchRating &&
+        matchPrice &&
+        matchDistance &&
+        matchesSearch(item, activeMapSearchQuery)
+      );
     });
-  }, [places, selectedCategory, minRating]);
+  }, [
+    places,
+    selectedCategory,
+    minRating,
+    maxDistanceKm,
+    maxPrice,
+    userLocation,
+    activeMapSearchQuery,
+  ]);
 
   const openFilterModal = () => {
     setDraftCategory(selectedCategory);
     setDraftMinRating(minRating);
+    setDraftMaxDistanceKm(maxDistanceKm);
+    setDraftMaxPrice(maxPrice);
     setFilterModalVisible(true);
   };
 
   const applyFilter = () => {
     setSelectedCategory(draftCategory);
     setMinRating(draftMinRating);
+    setMaxDistanceKm(draftMaxDistanceKm);
+    setMaxPrice(draftMaxPrice);
+    setSelectedPlace(null);
     setFilterModalVisible(false);
   };
 
   const resetFilter = () => {
     setDraftCategory("Tất cả");
     setDraftMinRating(0);
+    setDraftMaxDistanceKm(null);
+    setDraftMaxPrice(null);
     setSelectedCategory("Tất cả");
     setMinRating(0);
+    setMaxDistanceKm(null);
+    setMaxPrice(null);
+    setSelectedPlace(null);
     setFilterModalVisible(false);
   };
 
@@ -216,23 +313,13 @@ export default function HomeScreen() {
 
       const matchedInName = candidates.find((p) => {
         const nameNorm = normalizeVietnamese(p.name);
-        return (
-          nameNorm.includes(qNorm) ||
-          tokens.every((token) => nameNorm.includes(token))
-        );
+        return nameNorm.includes(qNorm) ||
+          tokens.every((token) => nameNorm.includes(token));
       });
 
       const matched =
         matchedInName ||
-        candidates.find((p) => {
-          const fullNorm = normalizeVietnamese(
-            `${p.name} ${p.category || ""} ${p.address || ""}`,
-          );
-          return (
-            fullNorm.includes(qNorm) ||
-            tokens.every((token) => fullNorm.includes(token))
-          );
-        }) ||
+        candidates.find((p) => matchesSearch(p, trimmed)) ||
         null;
 
       if (matched) {
@@ -240,12 +327,15 @@ export default function HomeScreen() {
       } else {
         setHighlightedPlaceId(null);
         setActiveSearchLabel(`Tìm kiếm: "${trimmed}"`);
+        setSelectedPlace(null);
+        setFocusLocation(null);
       }
     },
     [triggerHighlightForPlace],
   );
 
   const loadPosts = useCallback(async (): Promise<MapPlace[]> => {
+    setLoadingPlaces(true);
     try {
       const res = await fetch(`${API_BASE_URL}/posts`);
       const json = await res.json();
@@ -281,6 +371,8 @@ export default function HomeScreen() {
     } catch (error) {
       console.log("[HomeScreen] Không tải được danh sách bài đăng:", error);
       return placesRef.current;
+    } finally {
+      setLoadingPlaces(false);
     }
   }, []);
 
@@ -290,6 +382,10 @@ export default function HomeScreen() {
     setSelectedPlace(null);
     setSelectedCategory("Tất cả");
     setMinRating(0);
+    setMaxDistanceKm(null);
+    setMaxPrice(null);
+    setActiveMapSearchQuery("");
+    setFocusLocation(null);
     void loadPosts();
   }, [loadPosts]);
 
@@ -312,7 +408,7 @@ export default function HomeScreen() {
   useEffect(() => {
     const cleanPostId = typeof openPostId === "string" ? openPostId.trim() : "";
     const cleanQuery =
-      typeof searchQuery === "string" ? searchQuery.trim() : "";
+      typeof searchQuery === "string" ? searchQuery.trim().slice(0, 100) : "";
 
     if (!cleanPostId && !cleanQuery) return;
 
@@ -325,8 +421,41 @@ export default function HomeScreen() {
         await openPostById(cleanPostId);
       }
       if (cleanQuery) {
+        setActiveMapSearchQuery(cleanQuery);
+        setSelectedPlace(null);
+        setHighlightedPlaceId(null);
+        setFocusLocation(null);
+        setActiveSearchLabel(`Tìm kiếm: "${cleanQuery}"`);
         const latestPlaces = await loadPosts();
-        highlightBySearchQuery(cleanQuery, latestPlaces);
+        const eligiblePlaces = latestPlaces.filter((place) => {
+          const catNorm = normalizeVietnamese(place.category);
+          const selectedCatNorm = normalizeVietnamese(selectedCategory);
+          const matchCategory =
+            selectedCategory === "Tất cả" ||
+            catNorm === selectedCatNorm ||
+            catNorm.includes(selectedCatNorm);
+          const matchRating = Number(place.rating ?? 0) >= minRating;
+          const priceVal = Number(place.price);
+          const matchPrice =
+            maxPrice === null ||
+            (place.price !== null &&
+              place.price !== undefined &&
+              Number.isFinite(priceVal) &&
+              priceVal <= maxPrice);
+          const matchDistance =
+            maxDistanceKm === null ||
+            (userLocation !== null &&
+              distanceInKm(userLocation, [place.lng, place.lat]) <=
+                maxDistanceKm);
+          return (
+            matchCategory &&
+            matchRating &&
+            matchPrice &&
+            matchDistance &&
+            matchesSearch(place, cleanQuery)
+          );
+        });
+        highlightBySearchQuery(cleanQuery, eligiblePlaces);
       }
       router.setParams({
         openPostId: undefined,
@@ -341,8 +470,30 @@ export default function HomeScreen() {
     openPostById,
     loadPosts,
     highlightBySearchQuery,
+    selectedCategory,
+    minRating,
+    maxPrice,
+    maxDistanceKm,
+    userLocation,
     router,
   ]);
+
+  const clearMapSearch = useCallback(() => {
+    setActiveMapSearchQuery("");
+    setActiveSearchLabel("");
+    setHighlightedPlaceId(null);
+    setSelectedPlace(null);
+    setFocusLocation(null);
+    router.setParams({ searchQuery: undefined, navTs: undefined });
+  }, [router]);
+
+  const resetAppliedFilters = useCallback(() => {
+    setSelectedCategory("Tất cả");
+    setMinRating(0);
+    setMaxDistanceKm(null);
+    setMaxPrice(null);
+    setSelectedPlace(null);
+  }, []);
 
   return (
     <View style={styles.container}>
@@ -352,6 +503,7 @@ export default function HomeScreen() {
         places={filteredPlaces}
         focusLocation={focusLocation}
         highlightedPlaceId={highlightedPlaceId}
+        onUserLocationChange={handleUserLocationChange}
         onSelectPlace={(place) => {
           setSelectedPlace(place);
         }}
@@ -378,12 +530,34 @@ export default function HomeScreen() {
           <Text style={styles.searchPlaceholder} numberOfLines={1}>
             {activeSearchLabel ||
               (hasActiveFilter
-                ? `Đang lọc: ${selectedCategory}${minRating > 0 ? ` · ${minRating}★+` : ""}`
+                ? `Đang lọc: ${selectedCategory}${minRating > 0 ? ` · ${minRating}★+` : ""}${maxDistanceKm !== null ? ` · ≤${maxDistanceKm} km` : ""}${maxPrice !== null ? ` · ≤${maxPrice.toLocaleString("vi-VN")}đ` : ""}`
                 : "Tìm kiếm món ăn....")}
           </Text>
           <Ionicons name="search" size={22} color="#FFFFFF" />
         </TouchableOpacity>
       </View>
+
+      {!loadingPlaces &&
+        filteredPlaces.length === 0 &&
+        (activeMapSearchQuery || hasActiveFilter) && (
+          <View style={[styles.noResultsBanner, { top: insets.top + 68 }]}>
+            <Text style={styles.noResultsText}>
+              {activeMapSearchQuery
+                ? "Không tìm thấy quán ăn có món bạn tìm!"
+                : "Không tìm thấy quán ăn phù hợp!"}
+            </Text>
+            <TouchableOpacity
+              onPress={
+                activeMapSearchQuery ? clearMapSearch : resetAppliedFilters
+              }
+              activeOpacity={0.8}
+            >
+              <Text style={styles.noResultsAction}>
+                {activeMapSearchQuery ? "Xóa tìm kiếm" : "Đặt lại bộ lọc"}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
       <PlaceDetailSheet
         place={selectedPlace}
@@ -410,57 +584,120 @@ export default function HomeScreen() {
               </TouchableOpacity>
             </View>
 
-            <Text style={styles.modalLabel}>Danh mục</Text>
-            <View style={styles.optionWrap}>
-              {FILTER_CATEGORIES.map((cat) => {
-                const active = draftCategory === cat;
-                return (
-                  <TouchableOpacity
-                    key={cat}
-                    style={[
-                      styles.optionChip,
-                      active && styles.optionChipActive,
-                    ]}
-                    onPress={() => setDraftCategory(cat)}
-                  >
-                    <Text
+            <ScrollView
+              style={styles.filterOptionsScroll}
+              showsVerticalScrollIndicator={false}
+            >
+              <Text style={styles.modalLabel}>Danh mục</Text>
+              <View style={styles.optionWrap}>
+                {FILTER_CATEGORIES.map((cat) => {
+                  const active = draftCategory === cat;
+                  return (
+                    <TouchableOpacity
+                      key={cat}
                       style={[
-                        styles.optionChipText,
-                        active && styles.optionChipTextActive,
+                        styles.optionChip,
+                        active && styles.optionChipActive,
                       ]}
+                      onPress={() => setDraftCategory(cat)}
                     >
-                      {cat}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
+                      <Text
+                        style={[
+                          styles.optionChipText,
+                          active && styles.optionChipTextActive,
+                        ]}
+                      >
+                        {cat}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
 
-            <Text style={styles.modalLabel}>Điểm đánh giá tối thiểu</Text>
-            <View style={styles.optionWrap}>
-              {MIN_RATING_OPTIONS.map((opt) => {
-                const active = draftMinRating === opt.value;
-                return (
-                  <TouchableOpacity
-                    key={opt.label}
-                    style={[
-                      styles.optionChip,
-                      active && styles.optionChipActive,
-                    ]}
-                    onPress={() => setDraftMinRating(opt.value)}
-                  >
-                    <Text
+              <Text style={styles.modalLabel}>Điểm đánh giá tối thiểu</Text>
+              <View style={styles.optionWrap}>
+                {MIN_RATING_OPTIONS.map((opt) => {
+                  const active = draftMinRating === opt.value;
+                  return (
+                    <TouchableOpacity
+                      key={opt.label}
                       style={[
-                        styles.optionChipText,
-                        active && styles.optionChipTextActive,
+                        styles.optionChip,
+                        active && styles.optionChipActive,
                       ]}
+                      onPress={() => setDraftMinRating(opt.value)}
                     >
-                      {opt.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
+                      <Text
+                        style={[
+                          styles.optionChipText,
+                          active && styles.optionChipTextActive,
+                        ]}
+                      >
+                        {opt.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <Text style={styles.modalLabel}>Khoảng cách tối đa</Text>
+              {userLocation ? (
+                <View style={styles.optionWrap}>
+                  {MAX_DISTANCE_OPTIONS.map((opt) => {
+                    const active = draftMaxDistanceKm === opt.value;
+                    return (
+                      <TouchableOpacity
+                        key={opt.label}
+                        style={[
+                          styles.optionChip,
+                          active && styles.optionChipActive,
+                        ]}
+                        onPress={() => setDraftMaxDistanceKm(opt.value)}
+                      >
+                        <Text
+                          style={[
+                            styles.optionChipText,
+                            active && styles.optionChipTextActive,
+                          ]}
+                        >
+                          {opt.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              ) : (
+                <Text style={styles.locationHint}>
+                  Cho phép truy cập vị trí để lọc theo khoảng cách.
+                </Text>
+              )}
+
+              <Text style={styles.modalLabel}>Giá tối đa</Text>
+              <View style={styles.optionWrap}>
+                {MAX_PRICE_OPTIONS.map((opt) => {
+                  const active = draftMaxPrice === opt.value;
+                  return (
+                    <TouchableOpacity
+                      key={opt.label}
+                      style={[
+                        styles.optionChip,
+                        active && styles.optionChipActive,
+                      ]}
+                      onPress={() => setDraftMaxPrice(opt.value)}
+                    >
+                      <Text
+                        style={[
+                          styles.optionChipText,
+                          active && styles.optionChipTextActive,
+                        ]}
+                      >
+                        {opt.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </ScrollView>
 
             <View style={styles.modalFooter}>
               <TouchableOpacity style={styles.resetBtn} onPress={resetFilter}>
@@ -491,6 +728,27 @@ const styles = StyleSheet.create({
     gap: 10,
     zIndex: 10,
   },
+  noResultsBanner: {
+    position: "absolute",
+    left: 18,
+    right: 18,
+    zIndex: 9,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: 14,
+    backgroundColor: "#FFFFFF",
+    elevation: 5,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.16,
+    shadowRadius: 4,
+  },
+  noResultsText: { flex: 1, color: "#374151", fontSize: 13 },
+  noResultsAction: { color: "#198762", fontSize: 12, fontWeight: "700" },
   filterButton: {
     width: 46,
     height: 46,
@@ -546,7 +804,9 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFFFF",
     borderRadius: 20,
     padding: 18,
+    maxHeight: "88%",
   },
+  filterOptionsScroll: { flexShrink: 1 },
   modalHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -589,6 +849,11 @@ const styles = StyleSheet.create({
   optionChipTextActive: {
     color: "#198762",
     fontWeight: "700",
+  },
+  locationHint: {
+    color: "#6B7280",
+    fontSize: 12,
+    paddingVertical: 6,
   },
   modalFooter: {
     flexDirection: "row",

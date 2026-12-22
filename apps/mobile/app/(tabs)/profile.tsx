@@ -19,6 +19,7 @@ import {
   deleteFoodPost,
   FoodPostItem,
 } from "../../src/services/foodApi";
+import { isAccountLockedError } from "../../src/services/api";
 
 const formatDisplayDob = (rawDob?: string) => {
   if (!rawDob) return "";
@@ -80,6 +81,7 @@ export default function ProfileScreen() {
               setPosts((prev) => prev.filter((item) => item.id !== post.id));
               Alert.alert("Đã xóa", `Đã xóa bài đăng "${post.name}".`);
             } catch (error: any) {
+              if (isAccountLockedError(error)) return;
               Alert.alert(
                 "Xóa thất bại",
                 error?.message || "Không thể xóa bài đăng lúc này.",

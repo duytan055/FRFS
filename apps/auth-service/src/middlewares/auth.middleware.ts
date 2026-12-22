@@ -41,11 +41,11 @@ export const requireAdmin = async (
   }
 };
 
-export const verifyToken = (
+export const verifyToken = async (
   req: AuthRequest,
   res: Response,
   next: NextFunction,
-): void => {
+): Promise<void> => {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
     res.status(401).json({ success: false, message: "Thiếu token xác thực" });
@@ -67,12 +67,36 @@ export const verifyToken = (
     return;
   }
 
+  let decoded: {
+    userId: string;
+    email: string;
+    role?: string;
+  };
   try {
-    const decoded = jwt.verify(token, secret) as {
-      userId: string;
-      email: string;
-      role?: string;
-    };
+    decoded = jwt.verify(token, secret) as typeof decoded;
+  } catch (error: unknown) {
+    console.error("JWT Verify Error:", error);
+    res.status(401).json({
+      success: false,
+      message: "Token không hợp lệ hoặc đã hết hạn",
+    });
+    return;
+  }
+
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id: decoded.userId },
+      select: { status: true },
+    });
+    if (!user || user.status !== "ACTIVE") {
+      res.status(403).json({
+        success: false,
+        code: "ACCOUNT_LOCKED",
+        message: "Tài khoản của bạn đã bị khóa hoặc không còn tồn tại",
+      });
+      return;
+    }
+
     req.user = {
       userId: decoded.userId,
       email: decoded.email,
@@ -80,10 +104,10 @@ export const verifyToken = (
     };
     next();
   } catch (error: unknown) {
-    console.error("JWT Verify Error:", error);
-    res.status(401).json({
+    console.error("verifyToken account status check error:", error);
+    res.status(500).json({
       success: false,
-      message: "Token không hợp lệ hoặc đã hết hạn",
+      message: "Lỗi kiểm tra trạng thái tài khoản",
     });
   }
 };

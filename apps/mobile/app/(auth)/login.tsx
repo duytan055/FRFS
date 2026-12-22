@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   View,
   Text,
@@ -8,17 +8,21 @@ import {
   StyleSheet,
   Alert,
   ActivityIndicator,
+  type TextInputInstance,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons, FontAwesome } from "@expo/vector-icons";
 import AuthHeader from "../../src/components/auth/AuthHeader";
 import { authApi } from "../../src/services/auth.service";
 import { signInWithGoogle } from "../../src/services/socialAuth.service";
+import { isAccountLockedError } from "../../src/services/api";
 
 export default function LoginScreen() {
   const router = useRouter();
-  const [account, setAccount] = useState("");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const emailRef = useRef<TextInputInstance>(null);
+  const passwordRef = useRef<TextInputInstance>(null);
   const [showPass, setShowPass] = useState(false);
   const [remember, setRemember] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -27,15 +31,60 @@ export default function LoginScreen() {
   const isBusy = loading || socialLoading !== null;
 
   const handleLogin = async () => {
-    const normalizedAccount = account.trim();
-    if (!normalizedAccount || !password) {
-      Alert.alert("Thông báo", "Vui lòng nhập đầy đủ email và mật khẩu.");
+    const normalizedEmail = email.trim();
+    if (normalizedEmail.length < 6 || normalizedEmail.length > 100) {
+      Alert.alert(
+        "Thông báo",
+        "Vui lòng nhập email từ 6 đến 100 ký tự.",
+        [
+          {
+            text: "OK",
+            onPress: () => setTimeout(() => emailRef.current?.focus(), 100),
+          },
+        ],
+      );
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      Alert.alert("Thông báo", "Vui lòng nhập địa chỉ email hợp lệ.", [
+        {
+          text: "OK",
+          onPress: () => setTimeout(() => emailRef.current?.focus(), 100),
+        },
+      ]);
+      return;
+    }
+    if (!password) {
+      Alert.alert("Thông báo", "Vui lòng nhập mật khẩu.", [
+        {
+          text: "OK",
+          onPress: () => setTimeout(() => passwordRef.current?.focus(), 100),
+        },
+      ]);
+      return;
+    }
+    if (password.length < 6) {
+      Alert.alert("Thông báo", "Mật khẩu phải có ít nhất 6 ký tự.", [
+        {
+          text: "OK",
+          onPress: () => setTimeout(() => passwordRef.current?.focus(), 100),
+        },
+      ]);
+      return;
+    }
+    if (password.length > 50) {
+      Alert.alert("Thông báo", "Mật khẩu không được vượt quá 50 ký tự.", [
+        {
+          text: "OK",
+          onPress: () => setTimeout(() => passwordRef.current?.focus(), 100),
+        },
+      ]);
       return;
     }
 
     try {
       setLoading(true);
-      const res = await authApi.login(normalizedAccount, password);
+      const res = await authApi.login(normalizedEmail, password);
       const payload = res?.data ?? res;
 
       if (payload?.requiresVerification) {
@@ -47,7 +96,7 @@ export default function LoginScreen() {
         router.push({
           pathname: "/(auth)/otp",
           params: {
-            email: payload?.email || normalizedAccount,
+            email: payload?.email || normalizedEmail,
             purpose: "REGISTER",
           },
         });
@@ -63,7 +112,7 @@ export default function LoginScreen() {
         router.push({
           pathname: "/(auth)/otp",
           params: {
-            email: payload?.email || normalizedAccount,
+            email: payload?.email || normalizedEmail,
             purpose: "2FA",
           },
         });
@@ -73,6 +122,7 @@ export default function LoginScreen() {
       // Có tài khoản hợp lệ -> chuyển thẳng vào trang chủ Home (app/(tabs)/index.tsx)
       router.replace("/(tabs)");
     } catch (error: any) {
+      if (isAccountLockedError(error)) return;
       const serverMsg =
         error?.response?.data?.message || error?.response?.data?.error;
 
@@ -102,6 +152,7 @@ export default function LoginScreen() {
         router.replace("/(tabs)");
       }
     } catch (error: any) {
+      if (isAccountLockedError(error)) return;
       const msg = error?.message || "";
       if (msg.includes("hủy")) {
         return;
@@ -146,21 +197,25 @@ export default function LoginScreen() {
         <View style={styles.form}>
           <TextInput
             style={styles.input}
-            placeholder="Email/Số điện thoại"
+            ref={emailRef}
+            placeholder="Email"
             placeholderTextColor="#999"
             keyboardType="email-address"
             autoCapitalize="none"
-            value={account}
-            onChangeText={setAccount}
+            maxLength={100}
+            value={email}
+            onChangeText={setEmail}
             editable={!isBusy}
           />
 
           <View style={styles.passBox}>
             <TextInput
+              ref={passwordRef}
               style={styles.passInput}
               placeholder="Mật khẩu"
               placeholderTextColor="#999"
               secureTextEntry={!showPass}
+              maxLength={50}
               value={password}
               onChangeText={setPassword}
               editable={!isBusy}

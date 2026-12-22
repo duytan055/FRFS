@@ -16,7 +16,14 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Location from "expo-location";
 import * as ImagePicker from "expo-image-picker";
 import { getAddressFromCoords } from "../src/services/mapServices";
-import { uploadPostImage, createFoodPost } from "../src/services/foodApi";
+import {
+  uploadPostImage,
+  createFoodPost,
+  PostImageSource,
+  PostImageValidationError,
+  validatePostImage,
+} from "../src/services/foodApi";
+import { isAccountLockedError } from "../src/services/api";
 import { consumePickedLocationDraft } from "../src/services/locationDraft";
 
 const CATEGORIES = [
@@ -68,8 +75,8 @@ export default function UploadPostModal() {
     lng: 109.2236,
   });
   const [price, setPrice] = useState("");
-  const [rating, setRating] = useState(5);
-  const [imageUri, setImageUri] = useState<string | null>(null);
+  const [rating, setRating] = useState(0);
+  const [image, setImage] = useState<PostImageSource | null>(null);
   const [locating, setLocating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -122,21 +129,38 @@ export default function UploadPostModal() {
   };
 
   const handlePickImage = async () => {
-    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (status !== "granted") {
-      Alert.alert("Thông báo", "Chưa cấp quyền truy cập thư viện ảnh.");
-      return;
-    }
+    try {
+      const { status } =
+        await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (status !== "granted") {
+        Alert.alert("Thông báo", "Chưa cấp quyền truy cập thư viện ảnh.");
+        return;
+      }
 
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      allowsEditing: true,
-      aspect: [4, 3],
-      quality: 0.8,
-    });
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        aspect: [4, 3],
+        quality: 0.8,
+      });
 
-    if (!result.canceled && result.assets[0]?.uri) {
-      setImageUri(result.assets[0].uri);
+      const asset = result.assets?.[0];
+      if (!result.canceled && asset?.uri) {
+        validatePostImage(asset);
+        setImage({
+          uri: asset.uri,
+          fileName: asset.fileName,
+          mimeType: asset.mimeType,
+          fileSize: asset.fileSize,
+        });
+      }
+    } catch (error) {
+      Alert.alert(
+        "Ảnh chưa hợp lệ",
+        error instanceof PostImageValidationError
+          ? error.message
+          : "Không thể chọn ảnh. Vui lòng kiểm tra quyền truy cập rồi thử lại.",
+      );
     }
   };
 
@@ -163,7 +187,7 @@ export default function UploadPostModal() {
       return;
     }
 
-    if (!imageUri) {
+    if (!image) {
       Alert.alert("Thiếu ảnh", "Vui lòng chọn ảnh món ăn trước khi đăng tải.");
       return;
     }
@@ -171,7 +195,21 @@ export default function UploadPostModal() {
     try {
       setSubmitting(true);
 
-      const imageUrl = await uploadPostImage(imageUri);
+      let imageUrl: string;
+      try {
+        imageUrl = await uploadPostImage(image);
+      } catch (error: any) {
+        if (isAccountLockedError(error)) return;
+        Alert.alert(
+          "Tải ảnh chưa thành công",
+          "Không thể tải ảnh lên lúc này. Vui lòng kiểm tra kết nối mạng và thử lại.",
+          [
+            { text: "Để sau", style: "cancel" },
+            { text: "Thử lại", onPress: () => void handleSubmit() },
+          ],
+        );
+        return;
+      }
 
       await createFoodPost({
         name: name.trim(),
@@ -195,7 +233,11 @@ export default function UploadPostModal() {
       );
       router.back();
     } catch (error: any) {
-      Alert.alert("Đăng tải thất bại", error?.message || "Có lỗi xảy ra.");
+      if (isAccountLockedError(error)) return;
+      Alert.alert(
+        "Đăng tải chưa thành công",
+        "Không thể đăng bài lúc này. Vui lòng kiểm tra kết nối và thử lại.",
+      );
     } finally {
       setSubmitting(false);
     }
@@ -329,8 +371,8 @@ export default function UploadPostModal() {
           activeOpacity={0.8}
           onPress={handlePickImage}
         >
-          {imageUri ? (
-            <Image source={{ uri: imageUri }} style={styles.previewImage} />
+          {image ? (
+            <Image source={{ uri: image.uri }} style={styles.previewImage} />
           ) : (
             <>
               <Ionicons name="camera-outline" size={34} color="#888" />

@@ -22,6 +22,7 @@ import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Location from "expo-location";
 import { authApi } from "../../src/services/auth.service";
+import { isAccountLockedError } from "../../src/services/api";
 
 const CATEGORY_OPTIONS = [
   { id: "mon-nuoc", label: "Món nước" },
@@ -319,6 +320,7 @@ export default function OnboardingScreen() {
       await authApi.getProfile();
       router.replace("/(tabs)");
     } catch (error: any) {
+      if (isAccountLockedError(error)) return;
       const message =
         error?.response?.data?.message ||
         "Không thể lưu thông tin, vui lòng thử lại.";

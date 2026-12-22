@@ -61,11 +61,24 @@ model PostReview {
   post          FoodPost     @relation(fields: [postId], references: [id], onDelete: Cascade)
   parent        PostReview?  @relation("ReviewThread", fields: [parentId], references: [id], onDelete: Cascade)
   replies       PostReview[] @relation("ReviewThread")
+  likes         PostReviewLike[]
 
   @@index([postId, createdAt(sort: Desc)], map: "idx_post_reviews_post_created")
   @@index([postId, userId], map: "idx_post_reviews_post_user")
   @@index([moderationStatus, createdAt(sort: Desc)], map: "idx_post_reviews_moderation_created")
   @@map("post_reviews")
+  @@schema("food_schema")
+}
+
+model PostReviewLike {
+  reviewId  String     @map("review_id") @db.Uuid
+  userId    String     @map("user_id") @db.Uuid
+  createdAt DateTime   @default(now()) @map("created_at") @db.Timestamptz()
+  review    PostReview @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+
+  @@id([reviewId, userId], map: "post_review_likes_pkey")
+  @@index([userId], map: "idx_post_review_likes_user_id")
+  @@map("post_review_likes")
   @@schema("food_schema")
 }
 

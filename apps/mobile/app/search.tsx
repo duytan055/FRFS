@@ -8,6 +8,7 @@ import {
   Image,
   StyleSheet,
   ActivityIndicator,
+  Alert,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -67,8 +68,11 @@ export default function SearchScreen() {
   }, [loadTopRankingFoods]);
 
   const submitSearch = async (rawText: string) => {
-    const clean = rawText.trim();
-    if (!clean) return;
+    const clean = rawText.trim().slice(0, 100);
+    if (!clean) {
+      Alert.alert("Nhập từ khóa", "Vui lòng nhập từ khóa cần tìm.");
+      return;
+    }
 
     const updated = await addSearchHistory5Days(clean);
     setHistory(updated);
@@ -117,7 +121,8 @@ export default function SearchScreen() {
             placeholder="Tìm kiếm món ăn...."
             placeholderTextColor="#888"
             value={query}
-            onChangeText={setQuery}
+            onChangeText={(text) => setQuery(text.slice(0, 100))}
+            maxLength={100}
             returnKeyType="search"
             onSubmitEditing={() => void submitSearch(query)}
             autoFocus
@@ -152,7 +157,7 @@ export default function SearchScreen() {
               <View key={item} style={styles.historyRow}>
                 <TouchableOpacity
                   onPress={() => {
-                    setQuery(item);
+                    setQuery(item.slice(0, 100));
                     void submitSearch(item);
                   }}
                   style={styles.historyLabelWrap}

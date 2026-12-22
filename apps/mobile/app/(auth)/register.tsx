@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   View,
   Text,
@@ -8,6 +8,7 @@ import {
   StyleSheet,
   Alert,
   ActivityIndicator,
+  type TextInputInstance,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons, FontAwesome } from "@expo/vector-icons";
@@ -36,10 +37,15 @@ export default function RegisterScreen() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPass, setConfirmPass] = useState("");
+  const fullNameRef = useRef<TextInputInstance>(null);
+  const emailRef = useRef<TextInputInstance>(null);
+  const passwordRef = useRef<TextInputInstance>(null);
+  const confirmPassRef = useRef<TextInputInstance>(null);
   const [passwordError, setPasswordError] = useState("");
   const [showPass, setShowPass] = useState(false);
-  const [agreeTerms, setAgreeTerms] = useState(true);
-  const [agreePrivacy, setAgreePrivacy] = useState(true);
+  const [showConfirmPass, setShowConfirmPass] = useState(false);
+  const [agreeTerms, setAgreeTerms] = useState(false);
+  const [agreePrivacy, setAgreePrivacy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [socialLoading, setSocialLoading] = useState<"google" | null>(null);
 
@@ -54,22 +60,70 @@ export default function RegisterScreen() {
     const trimmedName = fullName.trim();
     const trimmedEmail = email.trim();
 
-    if (!trimmedName || !trimmedEmail || !password) {
+    if (!trimmedName) {
+      Alert.alert("Thông báo", "Vui lòng nhập họ tên.", [
+        {
+          text: "OK",
+          onPress: () => setTimeout(() => fullNameRef.current?.focus(), 100),
+        },
+      ]);
+      return;
+    }
+    if (trimmedEmail.length < 6 || trimmedEmail.length > 100) {
       Alert.alert(
         "Thông báo",
-        "Vui lòng nhập đầy đủ họ tên, email và mật khẩu.",
+        "Vui lòng nhập email từ 6 đến 100 ký tự.",
+        [
+          {
+            text: "OK",
+            onPress: () => setTimeout(() => emailRef.current?.focus(), 100),
+          },
+        ],
       );
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      Alert.alert("Thông báo", "Vui lòng nhập địa chỉ email hợp lệ.", [
+        {
+          text: "OK",
+          onPress: () => setTimeout(() => emailRef.current?.focus(), 100),
+        },
+      ]);
+      return;
+    }
+    if (!password) {
+      Alert.alert("Thông báo", "Vui lòng nhập mật khẩu.", [
+        {
+          text: "OK",
+          onPress: () => setTimeout(() => passwordRef.current?.focus(), 100),
+        },
+      ]);
+      return;
+    }
+    if (!confirmPass) {
+      Alert.alert("Thông báo", "Vui lòng xác nhận mật khẩu.", [
+        {
+          text: "OK",
+          onPress: () => setTimeout(() => confirmPassRef.current?.focus(), 100),
+        },
+      ]);
       return;
     }
 
     const passErr = getPasswordFormatError(password);
     if (passErr) {
       setPasswordError(passErr);
+      passwordRef.current?.focus();
       return;
     }
 
     if (password !== confirmPass) {
-      Alert.alert("Thông báo", "Mật khẩu xác nhận không khớp.");
+      Alert.alert("Thông báo", "Mật khẩu xác nhận không khớp.", [
+        {
+          text: "OK",
+          onPress: () => setTimeout(() => confirmPassRef.current?.focus(), 100),
+        },
+      ]);
       return;
     }
     if (!agreeTerms || !agreePrivacy) {
@@ -155,6 +209,7 @@ export default function RegisterScreen() {
             style={styles.input}
             placeholder="Họ và Tên (*)"
             placeholderTextColor="#999"
+            ref={fullNameRef}
             value={fullName}
             onChangeText={setFullName}
             editable={!isBusy}
@@ -164,34 +219,25 @@ export default function RegisterScreen() {
             style={styles.input}
             placeholder="Email (*)"
             placeholderTextColor="#999"
+            ref={emailRef}
             keyboardType="email-address"
             autoCapitalize="none"
+            maxLength={100}
             value={email}
             onChangeText={setEmail}
             editable={!isBusy}
           />
 
-          <TextInput
-            style={styles.input}
-            placeholder="Mật khẩu"
-            placeholderTextColor="#999"
-            secureTextEntry={!showPass}
-            value={password}
-            onChangeText={handlePasswordChange}
-            editable={!isBusy}
-          />
-          {passwordError ? (
-            <Text style={styles.fieldErrorText}>{passwordError}</Text>
-          ) : null}
-
           <View style={styles.passBox}>
             <TextInput
+              ref={passwordRef}
               style={styles.passInput}
-              placeholder="Xác nhận mật khẩu"
+              placeholder="Mật khẩu"
               placeholderTextColor="#999"
               secureTextEntry={!showPass}
-              value={confirmPass}
-              onChangeText={setConfirmPass}
+              maxLength={50}
+              value={password}
+              onChangeText={handlePasswordChange}
               editable={!isBusy}
             />
             <TouchableOpacity
@@ -200,6 +246,33 @@ export default function RegisterScreen() {
             >
               <Ionicons
                 name={showPass ? "eye-off" : "eye"}
+                size={20}
+                color="#1A1A1A"
+              />
+            </TouchableOpacity>
+          </View>
+          {passwordError ? (
+            <Text style={styles.fieldErrorText}>{passwordError}</Text>
+          ) : null}
+
+          <View style={styles.passBox}>
+            <TextInput
+              ref={confirmPassRef}
+              style={styles.passInput}
+              placeholder="Xác nhận mật khẩu"
+              placeholderTextColor="#999"
+              secureTextEntry={!showConfirmPass}
+              maxLength={50}
+              value={confirmPass}
+              onChangeText={setConfirmPass}
+              editable={!isBusy}
+            />
+            <TouchableOpacity
+              onPress={() => setShowConfirmPass(!showConfirmPass)}
+              disabled={isBusy}
+            >
+              <Ionicons
+                name={showConfirmPass ? "eye-off" : "eye"}
                 size={20}
                 color="#1A1A1A"
               />

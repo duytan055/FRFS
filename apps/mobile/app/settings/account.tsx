@@ -18,6 +18,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import { authApi, UserProfile } from "../../src/services/auth.service";
+import { isAccountLockedError } from "../../src/services/api";
 
 type GenderOption = "Nam" | "Nữ";
 
@@ -179,6 +180,7 @@ export default function AccountSettingsScreen() {
         { text: "OK", onPress: () => router.back() },
       ]);
     } catch (error: any) {
+      if (isAccountLockedError(error)) return;
       const serverMsg =
         error?.response?.data?.message ||
         error?.message ||
