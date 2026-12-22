@@ -7,6 +7,7 @@ import { sendOtpEmail } from "./mail.service";
 import {
   hashPassword,
   validatePassword,
+  validateRegistrationPassword,
   verifyPassword,
 } from "../utils/password";
 
@@ -157,12 +158,6 @@ const validateEmail = (email: string): string => {
   return normalizedEmail;
 };
 
-const validateCredentials = (email: string, password: string): string => {
-  const normalizedEmail = validateEmail(email);
-  validatePassword(password);
-  return normalizedEmail;
-};
-
 const saveOtpWithTtl = async (
   email: string,
   purpose: OtpPurpose,
@@ -308,7 +303,8 @@ export const registerUser = async (
   password: string,
   fullName: string,
 ) => {
-  const normalizedEmail = validateCredentials(email, password);
+  const normalizedEmail = validateEmail(email);
+  validateRegistrationPassword(password);
   const trimmedName = fullName.trim();
   if (!trimmedName) {
     throw new Error("Vui lòng nhập họ tên");

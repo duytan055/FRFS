@@ -240,7 +240,7 @@ export default function LoginScreen() {
             <TextInput
               ref={passwordRef}
               style={styles.passInput}
-              placeholder="Mật khẩu (8–100 ký tự)"
+              placeholder="Mật khẩu"
               placeholderTextColor="#999"
               secureTextEntry={!showPass}
               maxLength={PASSWORD_MAX_LENGTH}

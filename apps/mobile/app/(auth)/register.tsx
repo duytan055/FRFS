@@ -17,10 +17,9 @@ import { authApi } from "../../src/services/auth.service";
 import { signInWithGoogle } from "../../src/services/socialAuth.service";
 import {
   EMAIL_MAX_LENGTH,
-  EMAIL_MIN_LENGTH,
-  getPasswordLengthError,
+  getRegistrationPasswordError,
   isValidEmail,
-  PASSWORD_MAX_LENGTH,
+  REGISTRATION_PASSWORD_MAX_LENGTH,
 } from "../../src/utils/authValidation";
 
 export default function RegisterScreen() {
@@ -45,40 +44,20 @@ export default function RegisterScreen() {
 
   const handlePasswordChange = (text: string) => {
     setPassword(text);
-    setPasswordError(text ? getPasswordLengthError(text) || "" : "");
+    setPasswordError(text ? getRegistrationPasswordError(text) || "" : "");
   };
 
   const handleRegister = async () => {
     const trimmedName = fullName.trim();
     const trimmedEmail = email.trim();
 
-    if (!trimmedName) {
-      Alert.alert("Thông báo", "Vui lòng nhập họ tên.", [
-        {
-          text: "OK",
-          onPress: () => setTimeout(() => fullNameRef.current?.focus(), 100),
-        },
-      ]);
+    if (!trimmedName || !trimmedEmail || !password || !confirmPass) {
+      Alert.alert("Thông báo", "Vui lòng nhập đầy đủ thông tin.");
       return;
     }
-    if (
-      trimmedEmail.length < EMAIL_MIN_LENGTH ||
-      trimmedEmail.length > EMAIL_MAX_LENGTH
-    ) {
-      Alert.alert(
-        "Thông báo",
-        `Email phải có từ ${EMAIL_MIN_LENGTH} đến ${EMAIL_MAX_LENGTH} ký tự.`,
-        [
-          {
-            text: "OK",
-            onPress: () => setTimeout(() => emailRef.current?.focus(), 100),
-          },
-        ],
-      );
-      return;
-    }
+
     if (!isValidEmail(trimmedEmail)) {
-      Alert.alert("Thông báo", "Vui lòng nhập địa chỉ email hợp lệ.", [
+      Alert.alert("Email không hợp lệ", "Vui lòng nhập đúng định dạng email.", [
         {
           text: "OK",
           onPress: () => setTimeout(() => emailRef.current?.focus(), 100),
@@ -86,28 +65,10 @@ export default function RegisterScreen() {
       ]);
       return;
     }
-    if (!password) {
-      Alert.alert("Thông báo", "Vui lòng nhập mật khẩu.", [
-        {
-          text: "OK",
-          onPress: () => setTimeout(() => passwordRef.current?.focus(), 100),
-        },
-      ]);
-      return;
-    }
-    if (!confirmPass) {
-      Alert.alert("Thông báo", "Vui lòng xác nhận mật khẩu.", [
-        {
-          text: "OK",
-          onPress: () => setTimeout(() => confirmPassRef.current?.focus(), 100),
-        },
-      ]);
-      return;
-    }
-
-    const passErr = getPasswordLengthError(password);
+    const passErr = getRegistrationPasswordError(password);
     if (passErr) {
       setPasswordError(passErr);
+      Alert.alert("Mật khẩu không hợp lệ", passErr);
       passwordRef.current?.focus();
       return;
     }
@@ -227,10 +188,10 @@ export default function RegisterScreen() {
             <TextInput
               ref={passwordRef}
               style={styles.passInput}
-              placeholder="Mật khẩu (8–100 ký tự)"
+              placeholder="Mật khẩu"
               placeholderTextColor="#999"
               secureTextEntry={!showPass}
-              maxLength={PASSWORD_MAX_LENGTH}
+              maxLength={REGISTRATION_PASSWORD_MAX_LENGTH}
               value={password}
               onChangeText={handlePasswordChange}
               editable={!isBusy}
@@ -257,7 +218,7 @@ export default function RegisterScreen() {
               placeholder="Xác nhận mật khẩu"
               placeholderTextColor="#999"
               secureTextEntry={!showConfirmPass}
-              maxLength={PASSWORD_MAX_LENGTH}
+              maxLength={REGISTRATION_PASSWORD_MAX_LENGTH}
               value={confirmPass}
               onChangeText={setConfirmPass}
               editable={!isBusy}

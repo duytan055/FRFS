@@ -2,6 +2,10 @@ export const EMAIL_MIN_LENGTH = 6;
 export const EMAIL_MAX_LENGTH = 254;
 export const PASSWORD_MIN_LENGTH = 8;
 export const PASSWORD_MAX_LENGTH = 100;
+export const REGISTRATION_PASSWORD_MIN_LENGTH = 8;
+export const REGISTRATION_PASSWORD_MAX_LENGTH = 10;
+
+const REGISTRATION_SPECIAL_CHARACTERS = "!@#$%^&*()-_=+[]{};:'\",.<>/?\\|`~";
 
 export function isValidEmail(value: string): boolean {
   const email = value.trim().toLowerCase();
@@ -32,6 +36,22 @@ export function getPasswordLengthError(
   }
   if (password.length > PASSWORD_MAX_LENGTH) {
     return `${label} không được vượt quá ${PASSWORD_MAX_LENGTH} ký tự.`;
+  }
+  return null;
+}
+
+export function getRegistrationPasswordError(password: string): string | null {
+  const hasUppercase = /[A-Z]/.test(password);
+  const hasSpecialCharacter = [...REGISTRATION_SPECIAL_CHARACTERS].some(
+    (character) => password.includes(character),
+  );
+  if (
+    password.length < REGISTRATION_PASSWORD_MIN_LENGTH ||
+    password.length > REGISTRATION_PASSWORD_MAX_LENGTH ||
+    !hasUppercase ||
+    !hasSpecialCharacter
+  ) {
+    return `Mật khẩu phải có từ ${REGISTRATION_PASSWORD_MIN_LENGTH} đến ${REGISTRATION_PASSWORD_MAX_LENGTH} ký tự, gồm ít nhất 1 chữ hoa và 1 ký tự đặc biệt.`;
   }
   return null;
 }

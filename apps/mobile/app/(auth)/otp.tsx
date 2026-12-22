@@ -181,13 +181,16 @@ export default function OtpScreen() {
             onChangeText={handleOtpChange}
             editable={!loading}
           />
-          <Text style={styles.attemptsText}>
-            {attemptsRemaining > 0
-              ? `Còn ${attemptsRemaining}/${OTP_MAX_FAILED_ATTEMPTS} lần nhập sai trước khi OTP tạm khóa 15 phút.`
-              : lockSecondsLeft > 0
-                ? `OTP đang tạm khóa, thử lại sau ${lockSecondsLeft} giây.`
-                : "Đã hết lượt thử OTP. Vui lòng gửi mã mới."}
-          </Text>
+          {attemptsRemaining < OTP_MAX_FAILED_ATTEMPTS ||
+          lockSecondsLeft > 0 ? (
+            <Text style={styles.attemptsText}>
+              {attemptsRemaining > 0
+                ? `Còn ${attemptsRemaining}/${OTP_MAX_FAILED_ATTEMPTS} lần nhập sai trước khi OTP tạm khóa 15 phút.`
+                : lockSecondsLeft > 0
+                  ? `OTP đang tạm khóa, thử lại sau ${lockSecondsLeft} giây.`
+                  : "Đã hết lượt thử OTP. Vui lòng gửi mã mới."}
+            </Text>
+          ) : null}
 
           <View style={styles.actionRow}>
             <View>
