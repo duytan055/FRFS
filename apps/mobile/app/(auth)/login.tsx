@@ -24,6 +24,8 @@ import {
   PASSWORD_MAX_LENGTH,
 } from "../../src/utils/authValidation";
 
+const MAX_PASSWORD_ATTEMPTS = 5;
+
 export default function LoginScreen() {
   const router = useRouter();
   const [email, setEmail] = useState("");
@@ -34,6 +36,9 @@ export default function LoginScreen() {
   const [remember, setRemember] = useState(false);
   const [loading, setLoading] = useState(false);
   const [socialLoading, setSocialLoading] = useState<"google" | null>(null);
+  const [hasFailedPassword, setHasFailedPassword] = useState(false);
+  const [attemptsRemaining, setAttemptsRemaining] =
+    useState(MAX_PASSWORD_ATTEMPTS);
 
   const isBusy = loading || socialLoading !== null;
 
@@ -125,6 +130,22 @@ export default function LoginScreen() {
       // Có tài khoản hợp lệ -> chuyển thẳng vào trang chủ Home (app/(tabs)/index.tsx)
       router.replace("/(tabs)");
     } catch (error: any) {
+      const code = error?.response?.data?.code;
+      if (code === "INVALID_CREDENTIALS") {
+        const remaining = Number(error.response?.data?.attemptsRemaining);
+        setHasFailedPassword(true);
+        setAttemptsRemaining(
+          Number.isInteger(remaining)
+            ? Math.max(0, Math.min(MAX_PASSWORD_ATTEMPTS, remaining))
+            : MAX_PASSWORD_ATTEMPTS,
+        );
+        Alert.alert("Đăng nhập thất bại", "Mật khẩu không chính xác.");
+        return;
+      }
+      if (code === "ACCOUNT_LOCKED") {
+        setHasFailedPassword(true);
+        setAttemptsRemaining(0);
+      }
       if (isAccountLockedError(error)) return;
       const serverMsg =
         error?.response?.data?.message || error?.response?.data?.error;
@@ -207,7 +228,11 @@ export default function LoginScreen() {
             autoCapitalize="none"
             maxLength={EMAIL_MAX_LENGTH}
             value={email}
-            onChangeText={setEmail}
+            onChangeText={(value) => {
+              setEmail(value);
+              setHasFailedPassword(false);
+              setAttemptsRemaining(MAX_PASSWORD_ATTEMPTS);
+            }}
             editable={!isBusy}
           />
 
@@ -234,9 +259,13 @@ export default function LoginScreen() {
               />
             </TouchableOpacity>
           </View>
-          <Text style={styles.loginAttemptHint}>
-            Nhập sai mật khẩu 5 lần liên tiếp sẽ tạm khóa 15 phút.
-          </Text>
+          {hasFailedPassword && (
+            <Text style={styles.loginAttemptHint}>
+              {attemptsRemaining > 0
+                ? `Còn ${attemptsRemaining}/${MAX_PASSWORD_ATTEMPTS} lượt nhập sai mật khẩu trước khi tài khoản bị khóa.`
+                : "Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên để mở khóa."}
+            </Text>
+          )}
 
           <View style={styles.optionRow}>
             <TouchableOpacity
@@ -377,7 +406,7 @@ const styles = StyleSheet.create({
   passInput: { flex: 1, fontSize: 14, color: "#1A1A1A" },
   loginAttemptHint: {
     fontSize: 11,
-    color: "#777",
+    color: "#C62828",
     marginTop: 6,
   },
   optionRow: {

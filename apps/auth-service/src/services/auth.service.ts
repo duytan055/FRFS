@@ -15,7 +15,6 @@ const OTP_EXPIRES_MINUTES = 5;
 const OTP_MAX_FAILED_ATTEMPTS = 5;
 const OTP_LOCK_SECONDS = 15 * 60;
 const LOGIN_MAX_FAILED_ATTEMPTS = 5;
-const LOGIN_LOCK_SECONDS = 15 * 60;
 const MIN_EMAIL_LENGTH = 6;
 const MAX_EMAIL_LENGTH = 254;
 
@@ -114,24 +113,11 @@ const createOtpAttemptError = (attemptsRemaining: number): Error & {
     { code: "OTP_INVALID", attemptsRemaining },
   );
 
-const createLoginLockedError = (retryAfterSeconds: number): Error & {
-  code: string;
-  retryAfterSeconds: number;
-} =>
-  Object.assign(
-    new Error(
-      `Tài khoản tạm khóa do nhập sai mật khẩu quá ${LOGIN_MAX_FAILED_ATTEMPTS} lần. Vui lòng thử lại sau ${Math.ceil(retryAfterSeconds / 60)} phút.`,
-    ),
-    { code: "LOGIN_TEMPORARILY_LOCKED", retryAfterSeconds },
-  );
-
 const createInvalidPasswordError = (
   attemptsRemaining: number,
 ): Error & { code: string; attemptsRemaining: number } =>
   Object.assign(
-    new Error(
-      `Mật khẩu không chính xác. Bạn còn ${attemptsRemaining} lần thử trước khi tài khoản tạm khóa ${Math.ceil(LOGIN_LOCK_SECONDS / 60)} phút.`,
-    ),
+    new Error("Mật khẩu không chính xác"),
     { code: "INVALID_CREDENTIALS", attemptsRemaining },
   );
 
@@ -257,51 +243,32 @@ const verifyAndConsumeOtp = async (
   return status === 1;
 };
 
-const checkLoginLock = async (email: string): Promise<void> => {
-  const retryAfterSeconds = await redis.ttl(buildLoginLockKey(email));
-  if (retryAfterSeconds > 0) {
-    throw createLoginLockedError(retryAfterSeconds);
-  }
-};
-
-const clearLoginAttempts = async (email: string): Promise<void> => {
+export const clearLoginAttempts = async (email: string): Promise<void> => {
   await redis.del(buildLoginAttemptKey(email), buildLoginLockKey(email));
 };
 
 const recordFailedLogin = async (
   email: string,
-): Promise<{ attemptsRemaining: number; retryAfterSeconds: number }> => {
+): Promise<{ attemptsRemaining: number; locked: boolean }> => {
   const result = await redis.eval(
     `
-    local lockTtl = redis.call("TTL", KEYS[2])
-    if lockTtl > 0 then
-      return {-1, 0, lockTtl}
-    end
     local attempts = redis.call("INCR", KEYS[1])
-    if attempts == 1 then
-      redis.call("EXPIRE", KEYS[1], tonumber(ARGV[1]))
+    redis.call("PERSIST", KEYS[1])
+    if attempts >= tonumber(ARGV[1]) then
+      return {1, 0}
     end
-    if attempts >= tonumber(ARGV[2]) then
-      redis.call("SET", KEYS[2], "1", "EX", tonumber(ARGV[1]))
-      return {-1, 0, tonumber(ARGV[1])}
-    end
-    return {0, tonumber(ARGV[2]) - attempts, 0}
+    return {0, tonumber(ARGV[1]) - attempts}
     `,
-    2,
+    1,
     buildLoginAttemptKey(email),
-    buildLoginLockKey(email),
-    LOGIN_LOCK_SECONDS,
     LOGIN_MAX_FAILED_ATTEMPTS,
   );
 
   if (!Array.isArray(result)) {
     throw new Error("Không thể đọc số lần đăng nhập sai từ Redis");
   }
-  const [status, attemptsRemaining, retryAfterSeconds] = result.map(Number);
-  if (status === -1) {
-    return { attemptsRemaining, retryAfterSeconds };
-  }
-  return { attemptsRemaining, retryAfterSeconds: 0 };
+  const [locked, attemptsRemaining] = result.map(Number);
+  return { attemptsRemaining, locked: locked === 1 };
 };
 
 const generateOtpCode = (): string => {
@@ -474,12 +441,15 @@ export const loginUser = async (email: string, password: string) => {
     throw new Error("Email hoặc mật khẩu không chính xác");
   }
 
-  await checkLoginLock(normalizedEmail);
   const passwordMatched = await verifyPassword(password, user.passwordHash);
   if (!passwordMatched) {
     const attempt = await recordFailedLogin(normalizedEmail);
-    if (attempt.retryAfterSeconds > 0) {
-      throw createLoginLockedError(attempt.retryAfterSeconds);
+    if (attempt.locked) {
+      await prisma.user.updateMany({
+        where: { id: user.id, status: "ACTIVE" },
+        data: { status: "LOCKED" },
+      });
+      throw createAccountLockedError();
     }
     throw createInvalidPasswordError(attempt.attemptsRemaining);
   }

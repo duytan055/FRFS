@@ -290,9 +290,25 @@ export default function FoodDetailScreen() {
       );
     } catch (error) {
       if (isAccountLockedError(error)) return;
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Không thể cập nhật lượt thích. Vui lòng thử lại.";
+      const requiresLogin = /đăng nhập|token không hợp lệ|hết hạn/i.test(
+        message,
+      );
       Alert.alert(
         "Chưa cập nhật lượt thích",
-        "Vui lòng đăng nhập và thử lại.",
+        message,
+        requiresLogin
+          ? [
+              { text: "Để sau", style: "cancel" },
+              {
+                text: "Đăng nhập",
+                onPress: () => router.push("/(auth)/login"),
+              },
+            ]
+          : undefined,
       );
     } finally {
       likingReviewIdsRef.current.delete(review.id);

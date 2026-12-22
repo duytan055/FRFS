@@ -119,13 +119,12 @@ export const login = async (req: Request, res: Response): Promise<void> => {
       error?.code === "ACCOUNT_LOCKED" ||
       error?.message === "Tài khoản của bạn đã bị khóa";
     const invalidInput = error?.code === "INVALID_AUTH_INPUT";
-    const loginLocked = error?.code === "LOGIN_TEMPORARILY_LOCKED";
     const otpLocked = error?.code === "OTP_TEMPORARILY_LOCKED";
     res
       .status(
         accountLocked
           ? 403
-          : loginLocked || otpLocked
+          : otpLocked
             ? 429
             : invalidInput
               ? 400

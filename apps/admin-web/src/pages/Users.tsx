@@ -23,6 +23,11 @@ export default function Users() {
 
   useEffect(load, [load]);
 
+  useEffect(() => {
+    const intervalId = window.setInterval(load, 5000);
+    return () => window.clearInterval(intervalId);
+  }, [load]);
+
   const onSearch = (e: FormEvent) => {
     e.preventDefault();
     setPage(1);

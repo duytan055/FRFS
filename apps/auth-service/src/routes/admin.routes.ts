@@ -5,6 +5,7 @@ import {
   requireAdmin,
   verifyToken,
 } from "../middlewares/auth.middleware";
+import { clearLoginAttempts } from "../services/auth.service";
 
 // Quản lý người dùng cho trang quản trị. Được gắn tại /api/v1/admin/users.
 const router = Router();
@@ -136,16 +137,23 @@ router.patch("/:id/status", async (req: AuthRequest, res: Response) => {
     }
 
     const id = String(req.params.id);
-    const result = await prisma.user.updateMany({
+    const user = await prisma.user.findFirst({
       where: { id, ...ONLY_USERS },
-      data: { status },
+      select: { id: true, email: true },
     });
-    if (result.count === 0) {
+    if (!user) {
       res
         .status(404)
         .json({ success: false, message: "Không tìm thấy người dùng" });
       return;
     }
+    if (status === "ACTIVE") {
+      await clearLoginAttempts(user.email);
+    }
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { status },
+    });
     res.json({ success: true, data: { id, status } });
   } catch (error) {
     console.error("[Admin] PATCH /users/:id/status:", error);

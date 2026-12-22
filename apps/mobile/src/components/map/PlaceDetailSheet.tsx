@@ -20,6 +20,7 @@ import {
   Alert,
   Linking,
 } from "react-native";
+import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -53,6 +54,7 @@ export interface PlaceDetail {
   reviewCount: number;
   address: string;
   image: string;
+  imageUrls?: string[];
   price?: number | null;
   caption?: string | null;
   lat?: number;
@@ -96,6 +98,7 @@ export default function PlaceDetailSheet({
   onClose,
   onReviewChanged,
 }: Props) {
+  const router = useRouter();
   const translateY = useRef(new Animated.Value(SNAP_CLOSED)).current;
   const currentSnap = useRef(SNAP_CLOSED);
   const [isExpanded, setIsExpanded] = useState(false);
@@ -108,6 +111,8 @@ export default function PlaceDetailSheet({
   const [loadingReviews, setLoadingReviews] = useState(false);
   const [displayRating, setDisplayRating] = useState<number>(0);
   const [displayCount, setDisplayCount] = useState<number>(0);
+  const [coverGalleryWidth, setCoverGalleryWidth] = useState(0);
+  const [activeCoverImageIndex, setActiveCoverImageIndex] = useState(0);
 
   const [selectedStars, setSelectedStars] = useState<number>(0);
   const [commentText, setCommentText] = useState<string>("");
@@ -123,6 +128,16 @@ export default function PlaceDetailSheet({
     () => new Set(),
   );
   const likingReviewIdsRef = useRef(new Set<string>());
+  const placePhotos = useMemo(() => {
+    const storedPhotos = (place?.imageUrls || []).filter(
+      (url) => typeof url === "string" && url.trim(),
+    );
+    return storedPhotos.length > 0
+      ? storedPhotos
+      : place?.image
+        ? [place.image]
+        : [];
+  }, [place]);
 
   useEffect(() => {
     let mounted = true;
@@ -203,6 +218,7 @@ export default function PlaceDetailSheet({
     if (place) {
       setDisplayRating(place.rating || 0);
       setDisplayCount(place.reviewCount || 0);
+      setActiveCoverImageIndex(0);
       setSelectedStars(0);
       setCommentText("");
       setComparisonImageUrl(null);
@@ -458,9 +474,25 @@ export default function PlaceDetailSheet({
       );
     } catch (error) {
       if (isAccountLockedError(error)) return;
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Không thể cập nhật lượt thích. Vui lòng thử lại.";
+      const requiresLogin = /đăng nhập|token không hợp lệ|hết hạn/i.test(
+        message,
+      );
       Alert.alert(
         "Chưa cập nhật lượt thích",
-        "Vui lòng đăng nhập và thử lại.",
+        message,
+        requiresLogin
+          ? [
+              { text: "Để sau", style: "cancel" },
+              {
+                text: "Đăng nhập",
+                onPress: () => router.push("/(auth)/login"),
+              },
+            ]
+          : undefined,
       );
     } finally {
       likingReviewIdsRef.current.delete(review.id);
@@ -647,7 +679,50 @@ export default function PlaceDetailSheet({
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.content}
       >
-        <Image source={{ uri: place.image }} style={styles.coverImage} />
+        {placePhotos.length > 0 && (
+          <View
+            style={styles.coverGallery}
+            onLayout={(event) =>
+              setCoverGalleryWidth(event.nativeEvent.layout.width)
+            }
+          >
+            <ScrollView
+              key={place.id}
+              horizontal
+              pagingEnabled
+              nestedScrollEnabled
+              scrollEnabled={placePhotos.length > 1}
+              showsHorizontalScrollIndicator={false}
+              onMomentumScrollEnd={(event) => {
+                if (coverGalleryWidth > 0) {
+                  setActiveCoverImageIndex(
+                    Math.round(
+                      event.nativeEvent.contentOffset.x / coverGalleryWidth,
+                    ),
+                  );
+                }
+              }}
+            >
+              {placePhotos.map((imageUrl, index) => (
+                <Image
+                  key={`${imageUrl}-${index}`}
+                  source={{ uri: imageUrl }}
+                  style={[
+                    styles.coverImage,
+                    { width: coverGalleryWidth || "100%" },
+                  ]}
+                />
+              ))}
+            </ScrollView>
+            {placePhotos.length > 1 && (
+              <View style={styles.coverPhotoCount}>
+                <Text style={styles.coverPhotoCountText}>
+                  {activeCoverImageIndex + 1} / {placePhotos.length}
+                </Text>
+              </View>
+            )}
+          </View>
+        )}
 
         <Text style={styles.placeName}>{place.name}</Text>
 
@@ -921,10 +996,31 @@ const styles = StyleSheet.create({
     paddingBottom: 24,
   },
   coverImage: {
-    width: "100%",
     height: 165,
     borderRadius: 16,
     backgroundColor: "#EEE",
+  },
+  coverGallery: {
+    width: "100%",
+    height: 165,
+    marginBottom: 16,
+    borderRadius: 16,
+    overflow: "hidden",
+    backgroundColor: "#EEE",
+  },
+  coverPhotoCount: {
+    position: "absolute",
+    right: 10,
+    bottom: 10,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 12,
+    backgroundColor: "rgba(0,0,0,0.65)",
+  },
+  coverPhotoCountText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "700",
     marginBottom: 14,
   },
   placeName: {

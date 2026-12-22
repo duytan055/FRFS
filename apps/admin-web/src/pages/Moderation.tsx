@@ -77,9 +77,9 @@ function PendingPosts() {
       )}
       <div className="mod-grid">
         {data?.items.map((post) => {
-          const photos = post.imageUrls?.filter(Boolean).length
-            ? post.imageUrls.filter(Boolean)
-            : [post.imageUrl];
+          const photos = Array.from(
+            new Set([post.imageUrl, ...(post.imageUrls || [])].filter(Boolean)),
+          );
           const expanded = expandedPostId === post.id;
 
           return (
@@ -96,18 +96,15 @@ function PendingPosts() {
                 </div>
                 {post.caption && <p className="caption">{post.caption}</p>}
                 <div className="muted small">📍 {post.address}</div>
-                {photos.length > 1 && (
-                  <button
-                    className="btn btn-ghost"
-                    onClick={() =>
-                      setExpandedPostId(expanded ? null : post.id)
-                    }
-                  >
-                    {expanded
-                      ? "Ẩn chi tiết ảnh"
-                      : `Xem chi tiết (${photos.length} ảnh)`}
-                  </button>
-                )}
+                <button
+                  className="btn btn-ghost"
+                  aria-expanded={expanded}
+                  onClick={() => setExpandedPostId(expanded ? null : post.id)}
+                >
+                  {expanded
+                    ? "Ẩn chi tiết ảnh"
+                    : `Xem chi tiết (${photos.length} ảnh)`}
+                </button>
                 {expanded && (
                   <div className="post-photo-gallery">
                     {photos.map((imageUrl, index) => (

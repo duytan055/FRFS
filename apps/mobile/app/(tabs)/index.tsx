@@ -122,6 +122,7 @@ function mapPostToPlace(post: FoodPostItem): MapPlace | null {
     reviewCount: 0,
     address: post.address,
     image: post.imageUrl,
+    imageUrls: post.imageUrls?.filter(Boolean),
     lat,
     lng,
     reviews: [],

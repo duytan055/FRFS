@@ -62,6 +62,10 @@ export default function ProfileScreen() {
   const [loadingPosts, setLoadingPosts] = useState(false);
   const [deletingPostId, setDeletingPostId] = useState<string | null>(null);
 
+  const openPostDetails = (postId: string) => {
+    router.push({ pathname: "/food-detail", params: { id: postId } });
+  };
+
   const handleDeletePost = (post: FoodPostItem) => {
     if (deletingPostId) return;
 
@@ -310,14 +314,19 @@ export default function ProfileScreen() {
                     index < posts.length - 1 && styles.postDivider,
                   ]}
                 >
-                  {post.imageUrl ? (
-                    <Image
-                      source={{ uri: post.imageUrl }}
-                      style={styles.postImg}
-                    />
-                  ) : (
-                    <View style={styles.postImg} />
-                  )}
+                  <TouchableOpacity
+                    activeOpacity={0.85}
+                    onPress={() => openPostDetails(post.id)}
+                  >
+                    {post.imageUrl ? (
+                      <Image
+                        source={{ uri: post.imageUrl }}
+                        style={styles.postImg}
+                      />
+                    ) : (
+                      <View style={styles.postImg} />
+                    )}
+                  </TouchableOpacity>
                   <View style={styles.postInfo}>
                     <View style={styles.postTitleRow}>
                       <Text style={styles.postName} numberOfLines={1}>
@@ -349,9 +358,15 @@ export default function ProfileScreen() {
                       <Text style={styles.postCategory}>{post.category}</Text>
                     ) : null}
                     {photoCount > 1 ? (
-                      <Text style={styles.postPhotoCount}>
+                      <TouchableOpacity
+                        onPress={() => openPostDetails(post.id)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Xem ${photoCount} ảnh của ${post.name}`}
+                      >
+                        <Text style={styles.postPhotoCount}>
                         + {photoCount} ảnh
-                      </Text>
+                        </Text>
+                      </TouchableOpacity>
                     ) : null}
                     {post.moderationStatus === "PENDING" ? (
                       <Text style={[styles.modBadge, styles.modPending]}>
