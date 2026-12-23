@@ -38,8 +38,47 @@ function PendingPosts() {
   const [data, setData] = useState<Paged<FoodPost> | null>(null);
   const [page, setPage] = useState(1);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [expandedPostId, setExpandedPostId] = useState<string | null>(null);
+  const [viewer, setViewer] = useState<{
+    name: string;
+    photos: string[];
+    index: number;
+  } | null>(null);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!viewer) return;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setViewer(null);
+      } else if (viewer.photos.length > 1 && event.key === "ArrowRight") {
+        event.preventDefault();
+        setViewer((current) =>
+          current
+            ? {
+                ...current,
+                index: (current.index + 1) % current.photos.length,
+              }
+            : current,
+        );
+      } else if (viewer.photos.length > 1 && event.key === "ArrowLeft") {
+        event.preventDefault();
+        setViewer((current) =>
+          current
+            ? {
+                ...current,
+                index:
+                  (current.index - 1 + current.photos.length) %
+                  current.photos.length,
+              }
+            : current,
+        );
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [viewer]);
 
   const load = useCallback(() => {
     setError("");
@@ -81,12 +120,24 @@ function PendingPosts() {
             new Set([post.imageUrl, ...(post.imageUrls || [])].filter(Boolean)),
           );
           const coverPhoto = photos[0] || post.imageUrl;
-          const additionalPhotos = photos.filter((photo) => photo !== coverPhoto);
-          const expanded = expandedPostId === post.id;
 
           return (
             <div className="card mod-card" key={post.id}>
-              <ZoomImage src={coverPhoto} alt={post.name} />
+              <button
+                className="mod-cover"
+                aria-label={`Xem ${photos.length} ảnh của ${post.name}`}
+                onClick={() =>
+                  setViewer({ name: post.name, photos, index: 0 })
+                }
+              >
+                <img
+                  src={coverPhoto}
+                  alt={post.name}
+                  className="thumb"
+                  loading="lazy"
+                />
+                <span className="mod-photo-count">📷 {photos.length} ảnh · Xem</span>
+              </button>
               <div className="mod-body">
                 <div className="row-between">
                   <b className="mod-title">{post.name}</b>
@@ -98,30 +149,6 @@ function PendingPosts() {
                 </div>
                 {post.caption && <p className="caption">{post.caption}</p>}
                 <div className="muted small">📍 {post.address}</div>
-                {additionalPhotos.length > 0 && (
-                  <>
-                    <button
-                      className="btn btn-ghost mod-gallery-toggle"
-                      aria-expanded={expanded}
-                      onClick={() => setExpandedPostId(expanded ? null : post.id)}
-                    >
-                      {expanded
-                        ? "Ẩn ảnh bổ sung"
-                        : `Xem thêm ${additionalPhotos.length} ảnh`}
-                    </button>
-                    {expanded && (
-                      <div className="post-photo-gallery">
-                        {additionalPhotos.map((imageUrl, index) => (
-                          <ZoomImage
-                            key={`${imageUrl}-${index + 1}`}
-                            src={imageUrl}
-                            alt={`${post.name} - ảnh ${index + 2}`}
-                          />
-                        ))}
-                      </div>
-                    )}
-                  </>
-                )}
                 <ModerationActions
                   status={post.moderationStatus}
                   busy={busyId === post.id}
@@ -132,6 +159,78 @@ function PendingPosts() {
           );
         })}
       </div>
+      {viewer && (
+        <div
+          className="photo-viewer-backdrop"
+          onClick={() => setViewer(null)}
+        >
+          <section
+            className="photo-viewer"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Ảnh bài đăng ${viewer.name}`}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className="photo-viewer-header">
+              <strong className="photo-viewer-title">{viewer.name}</strong>
+              <span className="photo-viewer-count" aria-live="polite">
+                Ảnh {viewer.index + 1} / {viewer.photos.length}
+              </span>
+              <button
+                className="photo-viewer-close"
+                aria-label="Đóng bộ ảnh"
+                onClick={() => setViewer(null)}
+              >
+                ×
+              </button>
+            </header>
+            <div className="photo-viewer-stage">
+              {viewer.photos.length > 1 && (
+                <button
+                  className="photo-viewer-nav"
+                  aria-label="Ảnh trước"
+                  onClick={() =>
+                    setViewer((current) =>
+                      current
+                        ? {
+                            ...current,
+                            index:
+                              (current.index - 1 + current.photos.length) %
+                              current.photos.length,
+                          }
+                        : current,
+                    )
+                  }
+                >
+                  ‹
+                </button>
+              )}
+              <img
+                src={viewer.photos[viewer.index]}
+                alt={`${viewer.name} - ảnh ${viewer.index + 1}`}
+              />
+              {viewer.photos.length > 1 && (
+                <button
+                  className="photo-viewer-nav"
+                  aria-label="Ảnh tiếp theo"
+                  onClick={() =>
+                    setViewer((current) =>
+                      current
+                        ? {
+                            ...current,
+                            index: (current.index + 1) % current.photos.length,
+                          }
+                        : current,
+                    )
+                  }
+                >
+                  ›
+                </button>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
       {data && (
         <Pager
           page={data.page}
