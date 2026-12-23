@@ -51,28 +51,53 @@ function FoodPhotoMarker({
   isHighlighted: boolean;
   onPress: () => void;
 }) {
+  const hasRating = Number.isFinite(place.rating) && place.rating > 0;
+
   return (
     <Marker
       id={`place-marker-${place.id}`}
       lngLat={[place.lng, place.lat]}
+      anchor="left"
+      offset={[-26, 0]}
       onPress={onPress}
     >
       <View
         style={[
-          styles.markerRing,
-          isHighlighted && styles.markerRingHighlighted,
+          styles.markerCard,
+          isHighlighted && styles.markerCardHighlighted,
         ]}
       >
-        {!!place.image && (
-          <Image
-            source={{ uri: place.image }}
-            style={[
-              styles.markerAvatar,
-              isHighlighted && styles.markerAvatarHighlighted,
-            ]}
-            resizeMode="cover"
-          />
-        )}
+        <View
+          style={[
+            styles.markerImageFrame,
+            isHighlighted && styles.markerImageFrameHighlighted,
+          ]}
+        >
+          {place.image ? (
+            <Image
+              source={{ uri: place.image }}
+              style={styles.markerImage}
+              resizeMode="cover"
+            />
+          ) : (
+            <View style={styles.markerImageFallback}>
+              <Ionicons name="restaurant-outline" size={18} color="#198762" />
+            </View>
+          )}
+        </View>
+        <View style={styles.markerInfo}>
+          <Text style={styles.markerName} numberOfLines={1}>
+            {place.name}
+          </Text>
+          <View style={styles.markerRating}>
+            <Text style={styles.markerRatingText}>
+              {hasRating ? place.rating.toFixed(1) : "Mới"}
+            </Text>
+            {hasRating && (
+              <Ionicons name="star" size={11} color="#F6AE00" />
+            )}
+          </View>
+        </View>
       </View>
     </Marker>
   );
@@ -350,40 +375,80 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
   },
   retryText: { color: "#FFFFFF", fontSize: 13, fontWeight: "700" },
-  markerRing: {
-    width: 52,
+  markerCard: {
+    width: 134,
     height: 52,
-    borderRadius: 26,
     padding: 3,
+    borderRadius: 26,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
     backgroundColor: "#FFFFFF",
-    borderWidth: 2,
-    borderColor: "#198762",
+    flexDirection: "row",
+    alignItems: "center",
     elevation: 5,
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
+    shadowOpacity: 0.2,
     shadowRadius: 3.5,
   },
-  markerRingHighlighted: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    padding: 4,
+  markerCardHighlighted: {
     backgroundColor: "#FFFBEB",
-    borderWidth: 3.5,
+    borderWidth: 2,
     borderColor: "#F59E0B",
-    elevation: 10,
+    elevation: 7,
     shadowColor: "#F59E0B",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.45,
-    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.35,
+    shadowRadius: 4,
   },
-  markerAvatar: {
+  markerImageFrame: {
+    width: 44,
+    height: 44,
+    padding: 2,
+    borderRadius: 22,
+    borderWidth: 2,
+    borderColor: "#198762",
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  markerImageFrameHighlighted: {
+    borderColor: "#F59E0B",
+  },
+  markerImage: {
     width: "100%",
     height: "100%",
-    borderRadius: 23,
+    borderRadius: 18,
   },
-  markerAvatarHighlighted: {
-    borderRadius: 30,
+  markerImageFallback: {
+    width: "100%",
+    height: "100%",
+    borderRadius: 18,
+    backgroundColor: "#E6F4EE",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  markerInfo: {
+    flex: 1,
+    minWidth: 0,
+    marginLeft: 6,
+    justifyContent: "center",
+    gap: 2,
+  },
+  markerName: {
+    color: "#17211D",
+    fontSize: 11,
+    fontWeight: "700",
+    lineHeight: 14,
+  },
+  markerRating: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+  },
+  markerRatingText: {
+    color: "#9A6700",
+    fontSize: 10,
+    fontWeight: "700",
   },
 });

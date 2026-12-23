@@ -85,7 +85,34 @@ router.get("/", async (_req: Request, res: Response): Promise<void> => {
       orderBy: { createdAt: "desc" },
       take: 200,
     });
-    res.json({ success: true, data: posts });
+    const reviewStats = posts.length
+      ? await prisma.postReview.groupBy({
+          by: ["postId"],
+          where: {
+            postId: { in: posts.map((post) => post.id) },
+            rating: { gte: 1, lte: 5 },
+            moderationStatus: "APPROVED",
+          },
+          _avg: { rating: true },
+          _count: { rating: true },
+        })
+      : [];
+    const statsByPostId = new Map(
+      reviewStats.map((stats) => [
+        stats.postId,
+        {
+          avgRating: Number((stats._avg.rating ?? 0).toFixed(2)),
+          reviewCount: stats._count.rating,
+        },
+      ]),
+    );
+    const postsWithReviewStats = posts.map((post) => ({
+      ...post,
+      avgRating: statsByPostId.get(post.id)?.avgRating ?? 0,
+      reviewCount: statsByPostId.get(post.id)?.reviewCount ?? 0,
+    }));
+
+    res.json({ success: true, data: postsWithReviewStats });
   } catch (error) {
     console.error("[FoodService] GET /posts:", error);
     res

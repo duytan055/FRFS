@@ -110,6 +110,8 @@ function mapPostToPlace(post: FoodPostItem): MapPlace | null {
     return null;
   }
 
+  const reviewCount = post.reviewCount ?? 0;
+
   return {
     id: post.id,
     userId: post.userId,
@@ -117,9 +119,12 @@ function mapPostToPlace(post: FoodPostItem): MapPlace | null {
     category: post.category || "Món ăn",
     caption: post.caption ?? null,
     likes: "0",
-    rating: post.rating ?? 0,
+    rating:
+      reviewCount > 0
+        ? (post.avgRating ?? post.rating ?? 0)
+        : (post.rating ?? 0),
     price: post.price ?? null,
-    reviewCount: 0,
+    reviewCount,
     address: post.address,
     image: post.imageUrl,
     imageUrls: post.imageUrls?.filter(Boolean),

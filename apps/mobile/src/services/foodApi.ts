@@ -60,6 +60,8 @@ export interface FoodPostItem {
   authorName?: string | null;
   price?: number | null;
   rating?: number | null;
+  avgRating?: number;
+  reviewCount?: number;
   moderationStatus?: ModerationStatus;
   moderationNote?: string | null;
   createdAt: string;
