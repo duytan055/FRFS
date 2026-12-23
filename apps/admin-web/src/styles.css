@@ -100,10 +100,21 @@ input:focus, select:focus { outline: 2px solid var(--green-soft); border-color: 
 .segmented { display: inline-flex; background: #e5e7eb; border-radius: 10px; padding: 4px; margin-bottom: 16px; }
 .segmented button { border: none; background: none; padding: 8px 16px; border-radius: 8px; cursor: pointer; font-weight: 600; color: var(--muted); }
 .segmented button.active { background: #fff; color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
-.mod-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
-.mod-card { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
-.mod-card > .thumb { width: 100%; height: 220px; border-radius: 0; }
-.mod-body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 4px; }
+.moderation-page { min-width: 0; }
+.moderation-page h2 { margin-bottom: 16px; }
+.mod-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 18px; align-items: stretch; }
+.mod-card { min-width: 0; padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+.mod-card > .thumb { width: 100%; height: 200px; flex: 0 0 200px; border-radius: 0; object-fit: cover; }
+.mod-body { min-width: 0; flex: 1; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.mod-card .row-between { align-items: flex-start; gap: 10px; }
+.mod-title { min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
+.mod-card .badge { flex-shrink: 0; white-space: nowrap; }
+.mod-card .muted, .mod-card .caption { overflow-wrap: anywhere; }
+.mod-card .caption { margin: 0; }
+.mod-gallery-toggle { width: 100%; white-space: normal; }
+.mod-card .post-photo-gallery { max-width: none; }
+.mod-card .post-photo-gallery .thumb { width: 72px; height: 72px; }
+.mod-body > .actions { margin-top: auto; padding-top: 4px; }
 .caption { margin: 6px 0; white-space: pre-wrap; }
 
 .thumb { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; cursor: zoom-in; background: #eee; display: block; }
@@ -202,3 +213,10 @@ input:focus, select:focus { outline: 2px solid var(--green-soft); border-color: 
 .seg-wrap { display: flex; flex-direction: column; gap: 6px; }
 .seg-label { display: flex; justify-content: space-between; font-size: 13px; color: var(--text-primary); }
 .seg-empty { color: var(--text-secondary); font-size: 13px; padding: 16px 0; text-align: center; }
+
+@media (max-width: 640px) {
+  .moderation-page .segmented { display: flex; max-width: 100%; overflow-x: auto; }
+  .moderation-page .segmented button { flex: 0 0 auto; padding: 8px 12px; }
+  .mod-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .mod-card > .thumb { height: 190px; flex-basis: 190px; }
+}

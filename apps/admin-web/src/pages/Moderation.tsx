@@ -13,7 +13,7 @@ import {
 export default function Moderation() {
   const [kind, setKind] = useState<"posts" | "reviews">("posts");
   return (
-    <div>
+    <div className="moderation-page">
       <h2>Kiểm duyệt</h2>
       <div className="segmented">
         <button
@@ -80,14 +80,16 @@ function PendingPosts() {
           const photos = Array.from(
             new Set([post.imageUrl, ...(post.imageUrls || [])].filter(Boolean)),
           );
+          const coverPhoto = photos[0] || post.imageUrl;
+          const additionalPhotos = photos.filter((photo) => photo !== coverPhoto);
           const expanded = expandedPostId === post.id;
 
           return (
             <div className="card mod-card" key={post.id}>
-              <ZoomImage src={post.imageUrl} alt={post.name} />
+              <ZoomImage src={coverPhoto} alt={post.name} />
               <div className="mod-body">
                 <div className="row-between">
-                  <b>{post.name}</b>
+                  <b className="mod-title">{post.name}</b>
                   <StatusBadge status={post.moderationStatus} />
                 </div>
                 <div className="muted small">
@@ -96,25 +98,29 @@ function PendingPosts() {
                 </div>
                 {post.caption && <p className="caption">{post.caption}</p>}
                 <div className="muted small">📍 {post.address}</div>
-                <button
-                  className="btn btn-ghost"
-                  aria-expanded={expanded}
-                  onClick={() => setExpandedPostId(expanded ? null : post.id)}
-                >
-                  {expanded
-                    ? "Ẩn chi tiết ảnh"
-                    : `Xem chi tiết (${photos.length} ảnh)`}
-                </button>
-                {expanded && (
-                  <div className="post-photo-gallery">
-                    {photos.map((imageUrl, index) => (
-                      <ZoomImage
-                        key={`${imageUrl}-${index}`}
-                        src={imageUrl}
-                        alt={`${post.name} - ảnh ${index + 1}`}
-                      />
-                    ))}
-                  </div>
+                {additionalPhotos.length > 0 && (
+                  <>
+                    <button
+                      className="btn btn-ghost mod-gallery-toggle"
+                      aria-expanded={expanded}
+                      onClick={() => setExpandedPostId(expanded ? null : post.id)}
+                    >
+                      {expanded
+                        ? "Ẩn ảnh bổ sung"
+                        : `Xem thêm ${additionalPhotos.length} ảnh`}
+                    </button>
+                    {expanded && (
+                      <div className="post-photo-gallery">
+                        {additionalPhotos.map((imageUrl, index) => (
+                          <ZoomImage
+                            key={`${imageUrl}-${index + 1}`}
+                            src={imageUrl}
+                            alt={`${post.name} - ảnh ${index + 2}`}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </>
                 )}
                 <ModerationActions
                   status={post.moderationStatus}
@@ -186,7 +192,7 @@ function PendingReviews() {
             )}
             <div className="mod-body">
               <div className="row-between">
-                <b>{review.authorName || "Người dùng"}</b>
+                <b className="mod-title">{review.authorName || "Người dùng"}</b>
                 <StatusBadge status={review.moderationStatus} />
               </div>
               <div className="muted small">
