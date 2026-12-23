@@ -93,9 +93,7 @@ function FoodPhotoMarker({
             <Text style={styles.markerRatingText}>
               {hasRating ? place.rating.toFixed(1) : "Mới"}
             </Text>
-            {hasRating && (
-              <Ionicons name="star" size={11} color="#F6AE00" />
-            )}
+            {hasRating && <Ionicons name="star" size={11} color="#F6AE00" />}
           </View>
         </View>
       </View>
@@ -185,43 +183,57 @@ export default function FreeFoodMap({
   }, [hasLocationPermission, onUserLocationChange]);
 
   useEffect(() => {
+    let cancelled = false;
+
     (async () => {
       try {
         const { status } = await Location.requestForegroundPermissionsAsync();
+
         if (status !== "granted") {
           setUserLocation(DEFAULT_CENTER);
           setLoading(false);
           return;
         }
+
         setHasLocationPermission(true);
 
-        const lastKnown = await Location.getLastKnownPositionAsync({});
-        if (lastKnown) {
-          // Hiện bản đồ ngay bằng vị trí gần nhất; watchPosition sẽ cập nhật sau
-          const coords: [number, number] = [
-            lastKnown.coords.longitude,
-            lastKnown.coords.latitude,
-          ];
-          latestCoordsRef.current = coords;
-          setUserLocation(coords);
-          onUserLocationChange?.(coords);
-          setLoading(false);
-          return;
-        }
-
+        // Lấy GPS hiện tại thay vì ưu tiên vị trí cache cũ
         const loc = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.Balanced,
+          accuracy: Location.Accuracy.High,
         });
-        latestCoordsRef.current = [loc.coords.longitude, loc.coords.latitude];
-        onUserLocationChange?.(latestCoordsRef.current);
-        setUserLocation(latestCoordsRef.current);
+
+        if (cancelled) return;
+
+        const coords: [number, number] = [
+          loc.coords.longitude,
+          loc.coords.latitude,
+        ];
+
+        console.log("GPS CURRENT:", {
+          latitude: loc.coords.latitude,
+          longitude: loc.coords.longitude,
+        });
+
+        latestCoordsRef.current = coords;
+        setUserLocation(coords);
+        onUserLocationChange?.(coords);
       } catch (error) {
-        console.log("Không lấy được GPS, dùng vị trí mặc định:", error);
-        setUserLocation(DEFAULT_CENTER);
+        console.log("Không lấy được GPS:", error);
+
+        if (!cancelled) {
+          // Chỉ dùng tọa độ mặc định khi GPS thực sự lỗi
+          setUserLocation(DEFAULT_CENTER);
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [onUserLocationChange]);
 
   useEffect(() => {
